@@ -126,6 +126,15 @@ model ModelChannel {
   @@map("model_channels")
 }
 
+// 站点基础信息配置（key-value，全局单例设置）
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@map("settings")
+}
+
 // 操作审计日志（后台所有写操作留痕）
 model AuditLog {
   id          BigInt   @id @default(autoincrement())

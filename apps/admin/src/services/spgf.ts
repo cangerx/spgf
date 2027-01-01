@@ -33,3 +33,8 @@ export const deleteModel = (id: string) =>
   request<any>(`/api/admin/models/${id}`, opts({ method: 'DELETE' }));
 export const setModelHot = (id: string, data: any) =>
   request<any>(`/api/admin/models/${id}/hot`, opts({ method: 'PATCH', data }));
+
+// ---------- 基础信息设置 ----------
+export const getSettings = () => request<any>('/api/admin/settings', opts({ method: 'GET' }));
+export const updateSettings = (data: any) =>
+  request<any>('/api/admin/settings', opts({ method: 'PUT', data }));

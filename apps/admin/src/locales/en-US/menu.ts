@@ -1,4 +1,7 @@
 export default {
+  'menu.模型中心': 'Model Center',
+  'menu.系统设置': 'System',
+  'menu.基础信息设置': 'Site Settings',
   'menu.渠道管理': 'Channels',
   'menu.模型管理': 'Models',
   'menu.welcome': 'Welcome',

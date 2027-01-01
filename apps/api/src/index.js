@@ -5,6 +5,7 @@ import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 import registerChannelRoutes from './routes/channels.js';
 import registerModelRoutes from './routes/models.js';
+import registerSettingRoutes from './routes/settings.js';
 
 const prisma = new PrismaClient();
 const app = express();
@@ -108,5 +109,6 @@ app.get('/api/admin/audit-logs', auth, requireRole('superadmin'), async (req, re
 // 渠道管理 / 模型目录（任务 #4）
 registerChannelRoutes(app, { prisma, auth, requireRole, writeAudit });
 registerModelRoutes(app, { prisma, auth, requireRole, writeAudit });
+registerSettingRoutes(app, { prisma, auth, requireRole, writeAudit });
 
 app.listen(PORT, () => console.log(`spgf-api listening on :${PORT}`));

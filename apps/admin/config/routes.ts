@@ -1,6 +1,6 @@
 /**
  * 视频工坊管理后台路由
- * 只保留平台业务模块；Ant Design Pro 演示页（Dashboard/表单/列表/异常等）已移除
+ * 菜单按业务域分组：模型中心 / 系统设置（后续模块按组追加）
  */
 export default [
   {
@@ -25,19 +25,50 @@ export default [
   },
   {
     path: '/',
-    redirect: '/channel',
+    redirect: '/model-center/model',
+  },
+  // 旧地址兼容
+  {
+    path: '/model',
+    redirect: '/model-center/model',
+    layout: false,
   },
   {
     path: '/channel',
-    name: '渠道管理',
-    icon: 'api',
-    component: './channel',
+    redirect: '/model-center/channel',
+    layout: false,
   },
   {
-    path: '/model',
-    name: '模型管理',
-    icon: 'robot',
-    component: './model',
+    path: '/model-center',
+    name: '模型中心',
+    icon: 'appstore',
+    routes: [
+      {
+        path: '/model-center/model',
+        name: '模型管理',
+        icon: 'robot',
+        component: './model',
+      },
+      {
+        path: '/model-center/channel',
+        name: '渠道管理',
+        icon: 'api',
+        component: './channel',
+      },
+    ],
+  },
+  {
+    path: '/system',
+    name: '系统设置',
+    icon: 'setting',
+    routes: [
+      {
+        path: '/system/site',
+        name: '基础信息设置',
+        icon: 'profile',
+        component: './settings/site',
+      },
+    ],
   },
   {
     path: '*',
