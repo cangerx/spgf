@@ -46,5 +46,27 @@ export const setUserStatus = (id: string, data: any) =>
   request<any>(`/api/admin/users/${id}/status`, opts({ method: 'POST', data }));
 export const setUserTier = (id: string, data: any) =>
   request<any>(`/api/admin/users/${id}/member-tier`, opts({ method: 'POST', data }));
+export const createUser = (data: any) =>
+  request<any>('/api/admin/users', opts({ method: 'POST', data }));
+export const deleteUser = (id: string) =>
+  request<any>(`/api/admin/users/${id}`, opts({ method: 'DELETE' }));
 export const listMemberTiers = () =>
   request<any>('/api/admin/member-tiers', opts({ method: 'GET' }));
+
+// ---------- 对象存储 ----------
+export const listStorageChannels = () =>
+  request<any>('/api/admin/storage/channels', opts({ method: 'GET' }));
+export const createStorageChannel = (data: any) =>
+  request<any>('/api/admin/storage/channels', opts({ method: 'POST', data }));
+export const updateStorageChannel = (id: string, data: any) =>
+  request<any>(`/api/admin/storage/channels/${id}`, opts({ method: 'PUT', data }));
+export const deleteStorageChannel = (id: string) =>
+  request<any>(`/api/admin/storage/channels/${id}`, opts({ method: 'DELETE' }));
+export const setStorageChannelDefault = (id: string) =>
+  request<any>(`/api/admin/storage/channels/${id}/default`, opts({ method: 'POST' }));
+export const testStorageChannel = (id: string) =>
+  request<any>(`/api/admin/storage/channels/${id}/test`, opts({ method: 'POST' }));
+export const listUploads = (params: any) =>
+  request<any>('/api/admin/uploads', opts({ method: 'GET', params }));
+export const deleteUpload = (id: string) =>
+  request<any>(`/api/admin/uploads/${id}`, opts({ method: 'DELETE' }));

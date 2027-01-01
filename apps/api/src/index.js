@@ -6,6 +6,8 @@ import { PrismaClient } from '@prisma/client';
 import registerChannelRoutes from './routes/channels.js';
 import registerModelRoutes from './routes/models.js';
 import registerSettingRoutes from './routes/settings.js';
+import registerStorageRoutes from './routes/storage.js';
+import { UPLOAD_ROOT } from './lib/storage.js';
 
 const prisma = new PrismaClient();
 const app = express();
@@ -76,6 +78,35 @@ app.get('/api/admin/users', auth, async (req, res) => {
   res.json({ code: 0, data: { total, rows: rows.map(({ passwordHash, ...u }) => ({ ...u, id: u.id.toString(), memberTierId: u.memberTierId?.toString() ?? null, memberTier: u.memberTier && { ...u.memberTier, id: u.memberTier.id.toString() } })) } });
 });
 
+// 新建用户（后台手工创建，如测试账号/渠道合作账号）
+app.post('/api/admin/users', auth, requireRole('superadmin', 'operator'), async (req, res) => {
+  const { username, phone, email, nickname, password, memberTierId } = req.body || {};
+  if (!username && !phone && !email) return res.status(400).json({ code: 'BAD_REQUEST', message: '用户名、手机号、邮箱至少填一项' });
+  try {
+    const user = await prisma.user.create({
+      data: {
+        username: username || null,
+        phone: phone || null,
+        email: email || null,
+        nickname: nickname || null,
+        passwordHash: password ? await bcrypt.hash(password, 10) : null,
+        memberTierId: memberTierId ? BigInt(memberTierId) : null,
+      },
+    });
+    await writeAudit(req, 'user.create', 'user', user.id, { username, phone, email, nickname });
+    res.json({ code: 0, data: { id: user.id.toString() } });
+  } catch (e) {
+    if (e.code === 'P2002') return res.status(409).json({ code: 'CONFLICT', message: '用户名/手机号/邮箱已存在' });
+    throw e;
+  }
+});
+
+app.delete('/api/admin/users/:id', auth, requireRole('superadmin'), async (req, res) => {
+  await prisma.user.delete({ where: { id: BigInt(req.params.id) } });
+  await writeAudit(req, 'user.delete', 'user', req.params.id, {});
+  res.json({ code: 0, data: { ok: true } });
+});
+
 app.post('/api/admin/users/:id/status', auth, requireRole('superadmin', 'operator'), async (req, res) => {
   const { status, banReason } = req.body || {};
   const user = await prisma.user.update({ where: { id: BigInt(req.params.id) }, data: { status: Number(status), banReason: status === 1 ? null : banReason } });
@@ -106,9 +137,29 @@ app.get('/api/admin/audit-logs', auth, requireRole('superadmin'), async (req, re
   res.json({ code: 0, data: { total, rows: rows.map((r) => ({ ...r, id: r.id.toString(), adminId: r.adminId.toString() })) } });
 });
 
-// 渠道管理 / 模型目录（任务 #4）
+// 本地存储静态访问（local 驱动的公网直链：/uploads/<key>）
+app.use('/uploads', express.static(UPLOAD_ROOT, { fallthrough: false, maxAge: '7d' }));
+
+// 渠道管理 / 模型目录 / 站点设置 / 对象存储
 registerChannelRoutes(app, { prisma, auth, requireRole, writeAudit });
 registerModelRoutes(app, { prisma, auth, requireRole, writeAudit });
 registerSettingRoutes(app, { prisma, auth, requireRole, writeAudit });
+registerStorageRoutes(app, { prisma, auth, requireRole, writeAudit });
+
+// 过期上传清理（参考图默认 7 天；每 30 分钟扫一次）
+const sweepExpiredUploads = async () => {
+  try {
+    const expired = await prisma.upload.findMany({ where: { expiresAt: { lt: new Date() } }, take: 200 });
+    for (const rec of expired) {
+      const ch = rec.channelId ? await prisma.storageChannel.findUnique({ where: { id: rec.channelId } }) : null;
+      const { deleteObject } = await import('./lib/storage.js');
+      await deleteObject(ch || { type: 'local' }, rec.key).catch(() => {});
+      await prisma.upload.delete({ where: { id: rec.id } }).catch(() => {});
+    }
+  } catch (e) {
+    console.error('sweep uploads failed', e.message);
+  }
+};
+setInterval(sweepExpiredUploads, 30 * 60 * 1000).unref();
 
 app.listen(PORT, () => console.log(`spgf-api listening on :${PORT}`));

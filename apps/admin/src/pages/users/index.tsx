@@ -1,8 +1,9 @@
-import { UserOutlined } from '@ant-design/icons';
+import { PlusOutlined, UserOutlined } from '@ant-design/icons';
 import {
   ModalForm,
   PageContainer,
   ProFormSelect,
+  ProFormText,
   ProFormTextArea,
   ProTable,
   type ActionType,
@@ -11,6 +12,8 @@ import {
 import { App, Avatar, Button, Form, Popconfirm, Space, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import {
+  createUser,
+  deleteUser,
   listMemberTiers,
   listUsers,
   setUserStatus,
@@ -33,6 +36,10 @@ export default function UsersPage() {
   const [tierForm] = Form.useForm();
   const [tierOpen, setTierOpen] = useState(false);
   const [tierTarget, setTierTarget] = useState<any>(null);
+
+  // 新建用户弹窗
+  const [createForm] = Form.useForm();
+  const [createOpen, setCreateOpen] = useState(false);
 
   useEffect(() => {
     listMemberTiers().then((res) => setTiers(res?.data || []));
@@ -157,6 +164,22 @@ export default function UsersPage() {
         >
           等级
         </Button>,
+        <Popconfirm
+          key="del"
+          title={`确定删除用户「${r.nickname || r.username || r.phone || r.id}」？`}
+          description="删除后不可恢复"
+          onConfirm={async () => {
+            const res = await deleteUser(r.id);
+            if (res?.code === 0) {
+              message.success('已删除');
+              actionRef.current?.reload();
+            }
+          }}
+        >
+          <Button type="link" size="small" danger>
+            删除
+          </Button>
+        </Popconfirm>,
       ],
     },
   ];
@@ -181,9 +204,61 @@ export default function UsersPage() {
         }}
         search={{ labelWidth: 'auto', filterType: 'light' }}
         options={{ reload: true, density: false, setting: true }}
+        toolBarRender={() => [
+          <Button
+            key="add"
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => {
+              createForm.resetFields();
+              setCreateOpen(true);
+            }}
+          >
+            新建用户
+          </Button>,
+        ]}
         pagination={{ defaultPageSize: 10, showSizeChanger: true }}
         locale={{ emptyText: '暂无用户' }}
       />
+
+      <ModalForm
+        title="新建用户"
+        form={createForm}
+        width="min(520px, 94vw)"
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        modalProps={{ destroyOnClose: true }}
+        onFinish={async (values: any) => {
+          if (!values.username && !values.phone && !values.email) {
+            message.error('用户名、手机号、邮箱至少填一项');
+            return false;
+          }
+          try {
+            const res = await createUser(values);
+            if (res?.code === 0) {
+              message.success('已创建');
+              actionRef.current?.reload();
+              return true;
+            }
+          } catch (e: any) {
+            message.error(e?.response?.data?.message || '创建失败');
+            return false;
+          }
+        }}
+      >
+        <ProFormText name="nickname" label="昵称" placeholder="可选" />
+        <ProFormText name="username" label="用户名" placeholder="与手机号/邮箱至少填一项" />
+        <ProFormText name="phone" label="手机号" placeholder="可选" />
+        <ProFormText name="email" label="邮箱" placeholder="可选" />
+        <ProFormText.Password name="password" label="密码" placeholder="可选，留空则只能第三方登录" fieldProps={{ autoComplete: 'new-password' }} />
+        <ProFormSelect
+          name="memberTierId"
+          label="会员等级"
+          allowClear
+          placeholder="默认（免费版）"
+          options={tiers.map((t) => ({ value: t.id, label: t.name }))}
+        />
+      </ModalForm>
 
       <ModalForm
         title={`封禁用户「${banTarget?.nickname || banTarget?.username || ''}」`}

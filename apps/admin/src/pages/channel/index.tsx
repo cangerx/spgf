@@ -187,8 +187,8 @@ export default function ChannelPage() {
         ]}
         pagination={{ defaultPageSize: 10, showSizeChanger: true }}
         locale={{ emptyText: '暂无渠道' }}
-      >
-        <ModalForm
+      />
+      <ModalForm
           title={editing ? '编辑渠道' : '新建渠道'}
           form={form}
           width="min(560px, 94vw)"
@@ -242,8 +242,7 @@ export default function ChannelPage() {
             ]}
           />
           <ProFormTextArea name="remark" label="备注" placeholder="可选" />
-        </ModalForm>
-      </ProTable>
+      </ModalForm>
     </PageContainer>
   );
 }

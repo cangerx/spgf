@@ -296,7 +296,7 @@ export default function ModelPage() {
         ]}
         pagination={{ defaultPageSize: 10, showSizeChanger: true }}
         locale={{ emptyText: '暂无模型' }}
-      >
+      />
       <ModalForm
         title={editing ? '编辑模型' : '新建模型'}
         form={form}
@@ -403,7 +403,6 @@ export default function ModelPage() {
           <ProFormSwitch name="enabled" label="启用" />
         </ProFormList>
       </ModalForm>
-      </ProTable>
     </PageContainer>
   );
 }

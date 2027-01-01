@@ -10,3 +10,6 @@ next-env.d.ts
 !.env.example
 .DS_Store
 *.log
+
+# 本地上传文件目录
+apps/api/storage/

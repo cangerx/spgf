@@ -81,6 +81,12 @@ export default [
         icon: 'profile',
         component: './settings/site',
       },
+      {
+        path: '/system/storage',
+        name: '对象存储',
+        icon: 'cloud',
+        component: './storage',
+      },
     ],
   },
   {
