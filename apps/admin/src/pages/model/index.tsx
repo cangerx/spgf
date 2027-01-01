@@ -1,6 +1,7 @@
-import { PlusOutlined } from '@ant-design/icons';
+import { PictureOutlined, PlusOutlined } from '@ant-design/icons';
 import {
   ModalForm,
+  PageContainer,
   ProFormDigit,
   ProFormList,
   ProFormSelect,
@@ -129,7 +130,26 @@ export default function ModelPage() {
       dataIndex: 'coverUrl',
       width: 70,
       search: false,
-      render: (_, r) => (r.coverUrl ? <Image src={r.coverUrl} width={44} height={44} style={{ objectFit: 'cover', borderRadius: 6 }} /> : <div style={{ width: 44, height: 44, background: '#f0f0f0', borderRadius: 6 }} />),
+      render: (_, r) =>
+        r.coverUrl ? (
+          <Image src={r.coverUrl} width={44} height={44} style={{ objectFit: 'cover', borderRadius: 6 }} />
+        ) : (
+          <div
+            style={{
+              width: 44,
+              height: 44,
+              background: '#f5f5f5',
+              borderRadius: 6,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: '#bfbfbf',
+              fontSize: 18,
+            }}
+          >
+            <PictureOutlined />
+          </div>
+        ),
     },
     {
       title: '模型',
@@ -250,28 +270,35 @@ export default function ModelPage() {
   ];
 
   return (
-    <ProTable<any>
-      headerTitle="模型目录"
-      actionRef={actionRef}
-      rowKey="id"
-      columns={columns}
-      request={async (params) => {
-        const res = await listModels({
-          current: params.current,
-          pageSize: params.pageSize,
-          keyword: params.displayName || params.modelKey || '',
-          type: params.type || '',
-        });
-        return { data: res?.data?.rows || [], total: res?.data?.total || 0, success: true };
-      }}
-      search={{ labelWidth: 'auto', filterType: 'light' }}
-      toolBarRender={() => [
-        <Button key="add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-          新建模型
-        </Button>,
-      ]}
-      pagination={{ defaultPageSize: 10, showSizeChanger: true }}
+    <PageContainer
+      title="模型管理"
+      subTitle="平台模型目录：每个模型独立配置价格、参数与上游渠道；开启「热门」将展示在主站模型广场顶部"
     >
+      <ProTable<any>
+        headerTitle={false}
+        actionRef={actionRef}
+        rowKey="id"
+        size="middle"
+        columns={columns}
+        request={async (params) => {
+          const res = await listModels({
+            current: params.current,
+            pageSize: params.pageSize,
+            keyword: params.displayName || params.modelKey || '',
+            type: params.type || '',
+          });
+          return { data: res?.data?.rows || [], total: res?.data?.total || 0, success: true };
+        }}
+        search={{ labelWidth: 'auto', filterType: 'light' }}
+        options={{ reload: true, density: false, setting: true }}
+        toolBarRender={() => [
+          <Button key="add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            新建模型
+          </Button>,
+        ]}
+        pagination={{ defaultPageSize: 10, showSizeChanger: true }}
+        locale={{ emptyText: '还没有模型，点击右上角「新建模型」上架第一个模型' }}
+      >
       <ModalForm
         title={editing ? '编辑模型' : '新建模型'}
         form={form}
@@ -361,6 +388,7 @@ export default function ModelPage() {
           <ProFormSwitch name="enabled" label="启用" />
         </ProFormList>
       </ModalForm>
-    </ProTable>
+      </ProTable>
+    </PageContainer>
   );
 }
