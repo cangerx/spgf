@@ -2,34 +2,66 @@
 /* eslint-disable */
 import { request } from '@umijs/max';
 
-/** 获取当前的用户 GET /api/currentUser */
+// 平台 API 地址（开发环境直连 apps/api，CORS 已在服务端开启）
+export const API_BASE = 'http://127.0.0.1:8000';
+
+const TOKEN_KEY = 'spgf_admin_token';
+export const getToken = () => localStorage.getItem(TOKEN_KEY);
+export const clearToken = () => localStorage.removeItem(TOKEN_KEY);
+
+/** 获取当前管理员 GET /api/admin/me */
 export async function currentUser(options?: { [key: string]: any }) {
-  return request<{
-    data: API.CurrentUser;
-  }>('/api/currentUser', {
+  const res = await request<{
+    code: number;
+    data: { id: string; username: string; displayName?: string; role: string };
+  }>(`${API_BASE}/api/admin/me`, {
     method: 'GET',
+    headers: { Authorization: `Bearer ${getToken() || ''}` },
     ...(options || {}),
   });
+  // 映射为 ProLayout 期望的 CurrentUser 形状
+  const admin = res?.data;
+  return {
+    data: admin
+      ? {
+          userid: admin.id,
+          username: admin.username,
+          name: admin.displayName || admin.username,
+          avatar: undefined,
+          access: admin.role,
+        }
+      : undefined,
+  };
 }
 
-/** 退出登录接口 POST /api/login/outLogin */
+/** 退出登录：清 token 即可（JWT 无状态） */
 export async function outLogin(options?: { [key: string]: any }) {
-  return request<Record<string, any>>('/api/login/outLogin', {
-    method: 'POST',
-    ...(options || {}),
-  });
+  clearToken();
+  return { status: 'ok', type: 'account' } as Record<string, any>;
 }
 
-/** 登录接口 POST /api/login/account */
+/** 登录接口 POST /api/admin/login */
 export async function login(body: API.LoginParams, options?: { [key: string]: any }) {
-  return request<API.LoginResult>('/api/login/account', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    data: body,
-    ...(options || {}),
-  });
+  try {
+    const res = await request<{
+      code: number;
+      data: { token: string; admin: { id: string; username: string; displayName?: string; role: string } };
+    }>(`${API_BASE}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      data: { username: body.username, password: body.password },
+      skipErrorHandler: true,
+      ...(options || {}),
+    });
+    if (res?.code === 0 && res.data?.token) {
+      localStorage.setItem(TOKEN_KEY, res.data.token);
+      return { status: 'ok', type: 'account', currentAuthority: 'admin' } as API.LoginResult;
+    }
+    return { status: 'error', type: 'account', currentAuthority: 'guest' } as API.LoginResult;
+  } catch (e: any) {
+    // 401/400 等错误统一按登录失败处理
+    return { status: 'error', type: 'account', currentAuthority: 'guest' } as API.LoginResult;
+  }
 }
 
 /** 此处后端没有提供注释 GET /api/notices */

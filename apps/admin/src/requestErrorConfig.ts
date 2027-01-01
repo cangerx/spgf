@@ -94,11 +94,11 @@ export const errorConfig: RequestConfig = {
   requestInterceptors: [
     (config: RequestOptions) => {
       // 拦截请求配置，进行个性化处理。
-      // 示例：为请求附加 token（按需启用）
-      // const token = localStorage.getItem('token');
-      // if (token) {
-      //   config.headers = { ...config.headers, Authorization: `Bearer ${token}` };
-      // }
+      // 为请求附加平台 token
+      const token = localStorage.getItem('spgf_admin_token');
+      if (token) {
+        config.headers = { ...config.headers, Authorization: `Bearer ${token}` };
+      }
       return config;
     },
   ],
