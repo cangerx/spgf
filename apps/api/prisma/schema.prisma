@@ -1,0 +1,81 @@
+// 视频工坊平台数据库 —— M1 阶段核心表（其余表随 M2/M3 迭代追加）
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 平台用户（C 端，主站账号）
+model User {
+  id           BigInt   @id @default(autoincrement())
+  username     String?  @unique
+  phone        String?  @unique
+  email        String?  @unique
+  passwordHash String? // 手机/邮箱注册才有；微信登录为空
+  weixinOpenid String?  @unique
+  nickname     String?
+  avatarUrl    String?
+  status       Int      @default(1) // 1 正常 0 封禁
+  banReason    String?
+  // 计费（New API 分组映射：平台会员等级 ↔ 网关分组倍率）
+  memberTierId BigInt?
+  newApiUserId BigInt? // 关联 New API 用户/令牌
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  lastLoginAt  DateTime?
+
+  memberTier MemberTier? @relation(fields: [memberTierId], references: [id])
+
+  @@map("users")
+}
+
+// 会员等级（映射 New API 分组）
+model MemberTier {
+  id          BigInt  @id @default(autoincrement())
+  name        String // 免费/基础/Pro
+  newApiGroup String @unique // 对应网关分组名
+  discount    Decimal @default(1) @db.Decimal(4, 2) // 价格系数覆盖层
+  sort        Int     @default(0)
+  enabled     Boolean @default(true)
+  users       User[]
+
+  @@map("member_tiers")
+}
+
+// 管理后台账号（RBAC：superadmin/operator/support/finance）
+model AdminUser {
+  id           BigInt   @id @default(autoincrement())
+  username     String   @unique
+  passwordHash String
+  displayName  String?
+  role         String   @default("operator") // superadmin|operator|support|finance
+  status       Int      @default(1) // 1 启用 0 禁用
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  auditLogs AuditLog[]
+
+  @@map("admin_users")
+}
+
+// 操作审计日志（后台所有写操作留痕）
+model AuditLog {
+  id          BigInt   @id @default(autoincrement())
+  adminId     BigInt
+  action      String // 如 user.ban / model.update
+  targetType  String? // user|model|order|storage...
+  targetId    String?
+  detail      Json? // 变更前后快照
+  ip          String?
+  createdAt   DateTime @default(now())
+
+  adminUser AdminUser @relation(fields: [adminId], references: [id])
+
+  @@index([adminId, createdAt])
+  @@index([targetType, targetId])
+  @@map("audit_logs")
+}
