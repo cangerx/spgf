@@ -50,6 +50,18 @@ export default [
     component: './Welcome',
   },
   {
+    path: '/channel',
+    name: '渠道管理',
+    icon: 'api',
+    component: './channel',
+  },
+  {
+    path: '/model',
+    name: '模型管理',
+    icon: 'robot',
+    component: './model',
+  },
+  {
     path: '/admin',
     name: 'admin',
     icon: 'crown',

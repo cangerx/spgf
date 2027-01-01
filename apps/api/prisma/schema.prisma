@@ -62,6 +62,70 @@ model AdminUser {
   @@map("admin_users")
 }
 
+// 上游渠道（New API / OpenAI 兼容网关 / 官方 API / 自定义）
+model Channel {
+  id           BigInt   @id @default(autoincrement())
+  name         String
+  type         String   @default("newapi") // newapi|openai_compatible|official|custom
+  baseUrl      String
+  apiKeyEnc    String? // AES-256-GCM 加密后的密钥，不落明文
+  status       Int      @default(1) // 1 启用 0 停用
+  remark       String?
+  lastTestAt   DateTime?
+  lastTestOk   Boolean?
+  lastTestMsg  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  modelChannels ModelChannel[]
+
+  @@map("channels")
+}
+
+// 平台模型目录（每个模型单独配置价格/参数/渠道绑定）
+model Model {
+  id           BigInt   @id @default(autoincrement())
+  modelKey     String   @unique // 上游模型 ID，如 Muse2-720p
+  displayName  String
+  type         String   @default("video") // video|image|audio|llm
+  coverUrl     String?
+  description  String?
+  tags         String[] @default([])
+  // 参数档位：{ resolutions:["720p"], durations:[6], ratios:["16:9","9:16"] }
+  params       Json?
+  priceType    String   @default("per_run") // per_run|per_second|per_image
+  price        Decimal  @default(0) @db.Decimal(10, 4)
+  status       Int      @default(1) // 1 上架 0 下架
+  visibleGroups String[] @default(["all"]) // all|member|pro 等
+  // 热门模型运营位
+  isHot        Boolean  @default(false)
+  hotSort      Int      @default(0)
+  hotBadge     String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  channels ModelChannel[]
+
+  @@index([type, status])
+  @@map("models")
+}
+
+// 模型-渠道绑定（主备优先级，故障切换）
+model ModelChannel {
+  id             BigInt   @id @default(autoincrement())
+  modelId        BigInt
+  channelId      BigInt
+  priority       Int      @default(1) // 1 主渠道，2+ 备用
+  protocolScript String   @default("openai-video") // 协议脚本名
+  enabled        Boolean  @default(true)
+
+  model   Model   @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@unique([modelId, channelId])
+  @@map("model_channels")
+}
+
 // 操作审计日志（后台所有写操作留痕）
 model AuditLog {
   id          BigInt   @id @default(autoincrement())

@@ -1,4 +1,6 @@
 export default {
+  'menu.渠道管理': 'Channels',
+  'menu.模型管理': 'Models',
   'menu.welcome': 'Welcome',
   'menu.more-blocks': 'More Blocks',
   'menu.home': 'Home',

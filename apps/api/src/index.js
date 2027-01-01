@@ -3,6 +3,8 @@ import cors from 'cors';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
+import registerChannelRoutes from './routes/channels.js';
+import registerModelRoutes from './routes/models.js';
 
 const prisma = new PrismaClient();
 const app = express();
@@ -102,5 +104,9 @@ app.get('/api/admin/audit-logs', auth, requireRole('superadmin'), async (req, re
   ]);
   res.json({ code: 0, data: { total, rows: rows.map((r) => ({ ...r, id: r.id.toString(), adminId: r.adminId.toString() })) } });
 });
+
+// 渠道管理 / 模型目录（任务 #4）
+registerChannelRoutes(app, { prisma, auth, requireRole, writeAudit });
+registerModelRoutes(app, { prisma, auth, requireRole, writeAudit });
 
 app.listen(PORT, () => console.log(`spgf-api listening on :${PORT}`));

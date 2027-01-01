@@ -1,0 +1,366 @@
+import { PlusOutlined } from '@ant-design/icons';
+import {
+  ModalForm,
+  ProFormDigit,
+  ProFormList,
+  ProFormSelect,
+  ProFormSwitch,
+  ProFormText,
+  ProFormTextArea,
+  ProTable,
+  type ActionType,
+  type ProColumns,
+} from '@ant-design/pro-components';
+import { App, Button, Form, Image, Popconfirm, Space, Switch, Tag } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import {
+  createModel,
+  deleteModel,
+  listAllChannels,
+  listModels,
+  setModelHot,
+  updateModel,
+} from '@/services/spgf';
+
+const TYPE_LABEL: Record<string, { text: string; color: string }> = {
+  video: { text: '视频', color: 'volcano' },
+  image: { text: '图片', color: 'geekblue' },
+  audio: { text: '音频', color: 'cyan' },
+  llm: { text: '文本', color: 'gold' },
+};
+
+const PRICE_TYPE: Record<string, string> = {
+  per_run: '按次',
+  per_second: '按秒',
+  per_image: '按张',
+};
+
+const PROTOCOLS = [
+  { value: 'openai-video-json', label: 'OpenAI Videos JSON（referenceImages，如 Muse2）' },
+  { value: 'openai-video', label: 'OpenAI Videos 标准（multipart）' },
+  { value: 'openai-multimodal-video', label: 'OpenAI Videos 扩展（首尾帧/多素材）' },
+  { value: 'grok2api', label: 'Grok2API（JSON + reference_images）' },
+  { value: 'custom', label: '自定义脚本' },
+];
+
+const toFormParams = (params: any) => ({
+  durations: (params?.durations || []).join(','),
+  resolutions: (params?.resolutions || []).join(','),
+  ratios: (params?.ratios || []).join(','),
+});
+
+const fromFormParams = (v: any) => ({
+  durations: String(v?.durations || '')
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map(Number),
+  resolutions: String(v?.resolutions || '')
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean),
+  ratios: String(v?.ratios || '')
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean),
+});
+
+export default function ModelPage() {
+  const actionRef = useRef<ActionType>();
+  const { message } = App.useApp();
+  const [form] = Form.useForm();
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<any>(null);
+  const [channels, setChannels] = useState<any[]>([]);
+
+  useEffect(() => {
+    listAllChannels().then((res) => setChannels(res?.data || []));
+  }, []);
+
+  const channelOptions = channels.map((c) => ({
+    value: c.id,
+    label: `${c.name}（${c.type}${c.status === 1 ? '' : '，已停用'}）`,
+  }));
+
+  const openEdit = (r: any) => {
+    setEditing(r);
+    form.setFieldsValue({
+      modelKey: r.modelKey,
+      displayName: r.displayName,
+      type: r.type,
+      coverUrl: r.coverUrl,
+      description: r.description,
+      tags: r.tags || [],
+      priceType: r.priceType,
+      price: r.price,
+      status: r.status,
+      isHot: r.isHot,
+      hotSort: r.hotSort,
+      hotBadge: r.hotBadge,
+      ...toFormParams(r.params),
+      channels: (r.channels || []).map((c: any) => ({
+        channelId: c.channelId,
+        priority: c.priority,
+        protocolScript: c.protocolScript,
+        enabled: c.enabled,
+      })),
+    });
+    setOpen(true);
+  };
+
+  const openCreate = () => {
+    setEditing(null);
+    form.resetFields();
+    form.setFieldsValue({
+      type: 'video',
+      priceType: 'per_second',
+      price: 0,
+      status: 1,
+      isHot: false,
+      hotSort: 0,
+      channels: [{ priority: 1, protocolScript: 'openai-video-json', enabled: true }],
+    });
+    setOpen(true);
+  };
+
+  const columns: ProColumns<any>[] = [
+    {
+      title: '封面',
+      dataIndex: 'coverUrl',
+      width: 70,
+      search: false,
+      render: (_, r) => (r.coverUrl ? <Image src={r.coverUrl} width={44} height={44} style={{ objectFit: 'cover', borderRadius: 6 }} /> : <div style={{ width: 44, height: 44, background: '#f0f0f0', borderRadius: 6 }} />),
+    },
+    {
+      title: '模型',
+      dataIndex: 'displayName',
+      width: 200,
+      render: (_, r) => (
+        <Space direction="vertical" size={0}>
+          <span style={{ fontWeight: 600 }}>{r.displayName}</span>
+          <span style={{ color: '#999', fontSize: 12 }}>{r.modelKey}</span>
+        </Space>
+      ),
+    },
+    {
+      title: '类型',
+      dataIndex: 'type',
+      width: 80,
+      search: false,
+      render: (_, r) => {
+        const t = TYPE_LABEL[r.type] || { text: r.type, color: 'default' };
+        return <Tag color={t.color}>{t.text}</Tag>;
+      },
+    },
+    {
+      title: '标签',
+      dataIndex: 'tags',
+      width: 160,
+      search: false,
+      render: (_, r) => (r.tags || []).map((t: string) => <Tag key={t}>{t}</Tag>),
+    },
+    {
+      title: '价格',
+      dataIndex: 'price',
+      width: 120,
+      search: false,
+      render: (_, r) => (
+        <span>
+          ¥{r.price} <span style={{ color: '#999', fontSize: 12 }}>/{PRICE_TYPE[r.priceType]?.slice(1) || '次'}</span>
+        </span>
+      ),
+    },
+    {
+      title: '渠道绑定',
+      dataIndex: 'channels',
+      width: 220,
+      search: false,
+      render: (_, r) =>
+        (r.channels || []).length ? (
+          <Space size={[4, 4]} wrap>
+            {r.channels.map((c: any) => (
+              <Tag key={c.id} color={c.priority === 1 ? 'blue' : 'default'}>
+                {c.priority === 1 ? '主' : `备${c.priority - 1}`} · {c.channelName}
+                {c.enabled === false ? '（停）' : ''}
+              </Tag>
+            ))}
+          </Space>
+        ) : (
+          <Tag color="warning">未绑定渠道</Tag>
+        ),
+    },
+    {
+      title: '热门位',
+      dataIndex: 'isHot',
+      width: 150,
+      search: false,
+      render: (_, r) => (
+        <Space size={6}>
+          <Switch
+            size="small"
+            checked={r.isHot}
+            onChange={async (v) => {
+              await setModelHot(r.id, { isHot: v });
+              message.success(v ? '已加入热门' : '已移出热门');
+              actionRef.current?.reload();
+            }}
+          />
+          {r.isHot && (
+            <Tag color="magenta">
+              {r.hotBadge || '热门'} · {r.hotSort}
+            </Tag>
+          )}
+        </Space>
+      ),
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 80,
+      search: false,
+      render: (_, r) => (r.status === 1 ? <Tag color="success">上架</Tag> : <Tag>下架</Tag>),
+    },
+    {
+      title: '操作',
+      valueType: 'option',
+      width: 120,
+      render: (_, r) => [
+        <Button key="edit" type="link" size="small" onClick={() => openEdit(r)}>
+          编辑
+        </Button>,
+        <Popconfirm
+          key="del"
+          title="确定删除该模型？"
+          onConfirm={async () => {
+            try {
+              const res = await deleteModel(r.id);
+              if (res?.code === 0) message.success('已删除');
+              actionRef.current?.reload();
+            } catch (e: any) {
+              message.error(e?.response?.data?.message || '删除失败');
+            }
+          }}
+        >
+          <Button type="link" size="small" danger>
+            删除
+          </Button>
+        </Popconfirm>,
+      ],
+    },
+  ];
+
+  return (
+    <ProTable<any>
+      headerTitle="模型目录"
+      actionRef={actionRef}
+      rowKey="id"
+      columns={columns}
+      request={async (params) => {
+        const res = await listModels({
+          current: params.current,
+          pageSize: params.pageSize,
+          keyword: params.displayName || params.modelKey || '',
+          type: params.type || '',
+        });
+        return { data: res?.data?.rows || [], total: res?.data?.total || 0, success: true };
+      }}
+      search={{ labelWidth: 'auto', filterType: 'light' }}
+      toolBarRender={() => [
+        <Button key="add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+          新建模型
+        </Button>,
+      ]}
+      pagination={{ defaultPageSize: 10, showSizeChanger: true }}
+    >
+      <ModalForm
+        title={editing ? '编辑模型' : '新建模型'}
+        form={form}
+        width={680}
+        open={open}
+        onOpenChange={setOpen}
+        modalProps={{ destroyOnClose: true }}
+        onFinish={async (values: any) => {
+          const { durations, resolutions, ratios, ...rest } = values;
+          const data = {
+            ...rest,
+            params: fromFormParams({ durations, resolutions, ratios }),
+            channels: (rest.channels || []).map((c: any, i: number) => ({
+              channelId: c.channelId,
+              priority: Number(c.priority ?? i + 1),
+              protocolScript: c.protocolScript,
+              enabled: c.enabled !== false,
+            })),
+          };
+          try {
+            const res = editing ? await updateModel(editing.id, data) : await createModel(data);
+            if (res?.code === 0) {
+              message.success('已保存');
+              actionRef.current?.reload();
+              return true;
+            }
+          } catch (e: any) {
+            message.error(e?.response?.data?.message || '保存失败');
+            return false;
+          }
+        }}
+      >
+        <ProFormText name="modelKey" label="模型 ID" rules={[{ required: true }]} placeholder="上游模型名，如 Muse2-720p" />
+        <ProFormText name="displayName" label="显示名" rules={[{ required: true }]} placeholder="主站展示的名称" />
+        <ProFormSelect
+          name="type"
+          label="类型"
+          options={Object.entries(TYPE_LABEL).map(([value, v]) => ({ value, label: v.text }))}
+          rules={[{ required: true }]}
+        />
+        <ProFormText name="coverUrl" label="封面图 URL" placeholder="可选，主站模型广场展示" />
+        <ProFormTextArea name="description" label="简介" placeholder="可选" />
+        <ProFormSelect
+          name="tags"
+          label="标签"
+          mode="tags"
+          placeholder="输入后回车，如：写实、人物一致"
+        />
+        <Space size={16} style={{ width: '100%' }}>
+          <ProFormSelect
+            name="priceType"
+            label="计费方式"
+            width="sm"
+            options={[
+              { value: 'per_run', label: '按次' },
+              { value: 'per_second', label: '按秒' },
+              { value: 'per_image', label: '按张' },
+            ]}
+          />
+          <ProFormDigit name="price" label="单价（¥）" width="sm" min={0} fieldProps={{ precision: 4 }} />
+          <ProFormSwitch name="status" label="上架" />
+        </Space>
+        <Space size={16} style={{ width: '100%' }}>
+          <ProFormSwitch name="isHot" label="热门位" />
+          <ProFormDigit name="hotSort" label="热门排序" width="xs" min={0} />
+          <ProFormText name="hotBadge" label="热门角标" width="sm" placeholder="如：本周爆款" />
+        </Space>
+        <ProFormText name="durations" label="时长档位（秒）" placeholder="逗号分隔，如 4,6,8,10" />
+        <ProFormText name="resolutions" label="分辨率档位" placeholder="逗号分隔，如 480p,720p,1080p" />
+        <ProFormText name="ratios" label="画面比例" placeholder="逗号分隔，如 16:9,9:16,3:4" />
+        <ProFormList
+          name="channels"
+          label="渠道绑定（priority 1 为主渠道）"
+          creatorButtonProps={{ creatorButtonText: '添加渠道绑定' }}
+          copyIconProps={false}
+          deleteIconProps={{ tooltipText: '移除' }}
+        >
+          <ProFormSelect
+            name="channelId"
+            label="渠道"
+            options={channelOptions}
+            rules={[{ required: true }]}
+            width="sm"
+          />
+          <ProFormDigit name="priority" label="优先级" width="xs" min={1} />
+          <ProFormSelect name="protocolScript" label="协议脚本" options={PROTOCOLS} width="sm" />
+          <ProFormSwitch name="enabled" label="启用" />
+        </ProFormList>
+      </ModalForm>
+    </ProTable>
+  );
+}

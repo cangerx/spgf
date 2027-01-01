@@ -1,0 +1,167 @@
+const MODEL_TYPES = ['video', 'image', 'audio', 'llm'];
+
+const fmt = (m) => ({
+  id: m.id.toString(),
+  modelKey: m.modelKey,
+  displayName: m.displayName,
+  type: m.type,
+  coverUrl: m.coverUrl,
+  description: m.description,
+  tags: m.tags,
+  params: m.params,
+  priceType: m.priceType,
+  price: Number(m.price),
+  status: m.status,
+  visibleGroups: m.visibleGroups,
+  isHot: m.isHot,
+  hotSort: m.hotSort,
+  hotBadge: m.hotBadge,
+  createdAt: m.createdAt,
+  channels: (m.channels || []).map((mc) => ({
+    id: mc.id.toString(),
+    channelId: mc.channelId.toString(),
+    channelName: mc.channel?.name,
+    channelType: mc.channel?.type,
+    channelStatus: mc.channel?.status,
+    priority: mc.priority,
+    protocolScript: mc.protocolScript,
+    enabled: mc.enabled,
+  })),
+});
+
+const parseBindings = (channels) =>
+  Array.isArray(channels)
+    ? channels.map((c, i) => ({
+        channelId: BigInt(c.channelId),
+        priority: Number(c.priority ?? i + 1),
+        protocolScript: c.protocolScript || 'openai-video',
+        enabled: c.enabled !== false,
+      }))
+    : undefined;
+
+export default function registerModelRoutes(app, { prisma, auth, requireRole, writeAudit }) {
+  // ---------- 管理端：模型目录 ----------
+  app.get('/api/admin/models', auth, async (req, res) => {
+    const { current = '1', pageSize = '20', keyword = '', type = '' } = req.query;
+    const where = {
+      ...(type ? { type } : {}),
+      ...(keyword ? { OR: [{ modelKey: { contains: keyword } }, { displayName: { contains: keyword } }] } : {}),
+    };
+    const [total, rows] = await Promise.all([
+      prisma.model.count({ where }),
+      prisma.model.findMany({
+        where,
+        orderBy: [{ isHot: 'desc' }, { hotSort: 'desc' }, { id: 'desc' }],
+        skip: (Number(current) - 1) * Number(pageSize),
+        take: Number(pageSize),
+        include: { channels: { include: { channel: true }, orderBy: { priority: 'asc' } } },
+      }),
+    ]);
+    res.json({ code: 0, data: { total, rows: rows.map(fmt) } });
+  });
+
+  app.get('/api/admin/models/:id', auth, async (req, res) => {
+    const m = await prisma.model.findUnique({
+      where: { id: BigInt(req.params.id) },
+      include: { channels: { include: { channel: true }, orderBy: { priority: 'asc' } } },
+    });
+    if (!m) return res.status(404).json({ code: 'NOT_FOUND', message: '模型不存在' });
+    res.json({ code: 0, data: fmt(m) });
+  });
+
+  const buildData = (body) => {
+    const d = {};
+    for (const k of ['modelKey', 'displayName', 'type', 'coverUrl', 'description', 'hotBadge']) {
+      if (body[k] !== undefined) d[k] = body[k];
+    }
+    if (body.tags !== undefined) d.tags = Array.isArray(body.tags) ? body.tags : [];
+    if (body.params !== undefined) d.params = body.params;
+    if (body.priceType !== undefined) d.priceType = body.priceType;
+    if (body.price !== undefined) d.price = Number(body.price);
+    if (body.status !== undefined) d.status = Number(body.status);
+    if (body.visibleGroups !== undefined) d.visibleGroups = Array.isArray(body.visibleGroups) ? body.visibleGroups : ['all'];
+    if (body.isHot !== undefined) d.isHot = !!body.isHot;
+    if (body.hotSort !== undefined) d.hotSort = Number(body.hotSort);
+    return d;
+  };
+
+  app.post('/api/admin/models', auth, requireRole('superadmin', 'operator'), async (req, res) => {
+    const body = req.body || {};
+    if (!body.modelKey || !body.displayName) return res.status(400).json({ code: 'BAD_REQUEST', message: '模型 ID 和显示名必填' });
+    if (body.type && !MODEL_TYPES.includes(body.type)) return res.status(400).json({ code: 'BAD_REQUEST', message: '不支持的模型类型' });
+    const bindings = parseBindings(body.channels) || [];
+    const m = await prisma.model.create({
+      data: { ...buildData({ type: 'video', ...body }), channels: bindings.length ? { create: bindings } : undefined },
+      include: { channels: { include: { channel: true } } },
+    });
+    await writeAudit(req, 'model.create', 'model', m.id, { modelKey: m.modelKey });
+    res.json({ code: 0, data: fmt(m) });
+  });
+
+  app.put('/api/admin/models/:id', auth, requireRole('superadmin', 'operator'), async (req, res) => {
+    const id = BigInt(req.params.id);
+    const body = req.body || {};
+    const data = buildData(body);
+    const bindings = parseBindings(body.channels);
+    // 绑定关系全量替换（先删后建）
+    const m = await prisma.$transaction(async (tx) => {
+      if (bindings !== undefined) {
+        await tx.modelChannel.deleteMany({ where: { modelId: id } });
+        if (bindings.length) await tx.modelChannel.createMany({ data: bindings.map((b) => ({ ...b, modelId: id })) });
+      }
+      return tx.model.update({
+        where: { id },
+        data,
+        include: { channels: { include: { channel: true }, orderBy: { priority: 'asc' } } },
+      });
+    });
+    await writeAudit(req, 'model.update', 'model', id, { modelKey: m.modelKey });
+    res.json({ code: 0, data: fmt(m) });
+  });
+
+  // 热门位快捷设置
+  app.patch('/api/admin/models/:id/hot', auth, requireRole('superadmin', 'operator'), async (req, res) => {
+    const id = BigInt(req.params.id);
+    const { isHot, hotSort, hotBadge } = req.body || {};
+    const data = {};
+    if (isHot !== undefined) data.isHot = !!isHot;
+    if (hotSort !== undefined) data.hotSort = Number(hotSort);
+    if (hotBadge !== undefined) data.hotBadge = hotBadge;
+    const m = await prisma.model.update({ where: { id }, data });
+    await writeAudit(req, 'model.hot', 'model', id, { isHot: m.isHot, hotSort: m.hotSort });
+    res.json({ code: 0, data: { id: m.id.toString(), isHot: m.isHot, hotSort: m.hotSort, hotBadge: m.hotBadge } });
+  });
+
+  app.delete('/api/admin/models/:id', auth, requireRole('superadmin'), async (req, res) => {
+    const id = BigInt(req.params.id);
+    await prisma.model.delete({ where: { id } });
+    await writeAudit(req, 'model.delete', 'model', id, {});
+    res.json({ code: 0, data: { ok: true } });
+  });
+
+  // ---------- 主站：模型广场（公开只读） ----------
+  app.get('/v1/models', async (_req, res) => {
+    const rows = await prisma.model.findMany({
+      where: { status: 1 },
+      orderBy: [{ isHot: 'desc' }, { hotSort: 'desc' }, { id: 'asc' }],
+      include: { channels: { where: { enabled: true, channel: { status: 1 } }, orderBy: { priority: 'asc' }, include: { channel: true } } },
+    });
+    const list = rows.map((m) => ({
+      id: m.modelKey,
+      name: m.displayName,
+      type: m.type,
+      coverUrl: m.coverUrl,
+      description: m.description,
+      tags: m.tags,
+      params: m.params,
+      priceType: m.priceType,
+      price: Number(m.price),
+      visibleGroups: m.visibleGroups,
+      isHot: m.isHot,
+      hotSort: m.hotSort,
+      hotBadge: m.hotBadge,
+      available: m.channels.length > 0, // 有可用渠道才真正可调用
+    }));
+    res.json({ code: 0, data: { hot: list.filter((m) => m.isHot && m.available), all: list } });
+  });
+}
