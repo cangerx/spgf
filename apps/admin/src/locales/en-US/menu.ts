@@ -1,4 +1,6 @@
 export default {
+  'menu.用户运营': 'Users',
+  'menu.用户管理': 'User List',
   'menu.模型中心': 'Model Center',
   'menu.系统设置': 'System',
   'menu.基础信息设置': 'Site Settings',

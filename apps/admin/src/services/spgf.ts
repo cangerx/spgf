@@ -38,3 +38,13 @@ export const setModelHot = (id: string, data: any) =>
 export const getSettings = () => request<any>('/api/admin/settings', opts({ method: 'GET' }));
 export const updateSettings = (data: any) =>
   request<any>('/api/admin/settings', opts({ method: 'PUT', data }));
+
+// ---------- 用户管理 ----------
+export const listUsers = (params: any) =>
+  request<any>('/api/admin/users', opts({ method: 'GET', params }));
+export const setUserStatus = (id: string, data: any) =>
+  request<any>(`/api/admin/users/${id}/status`, opts({ method: 'POST', data }));
+export const setUserTier = (id: string, data: any) =>
+  request<any>(`/api/admin/users/${id}/member-tier`, opts({ method: 'POST', data }));
+export const listMemberTiers = () =>
+  request<any>('/api/admin/member-tiers', opts({ method: 'GET' }));

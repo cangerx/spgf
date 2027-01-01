@@ -39,6 +39,19 @@ export default [
     layout: false,
   },
   {
+    path: '/user-center',
+    name: '用户运营',
+    icon: 'team',
+    routes: [
+      {
+        path: '/user-center/users',
+        name: '用户管理',
+        icon: 'user',
+        component: './users',
+      },
+    ],
+  },
+  {
     path: '/model-center',
     name: '模型中心',
     icon: 'appstore',
