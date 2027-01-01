@@ -12,7 +12,7 @@ import {
   type ActionType,
   type ProColumns,
 } from '@ant-design/pro-components';
-import { App, Button, Form, Image, Popconfirm, Space, Switch, Tag } from 'antd';
+import { App, Button, Col, Form, Image, Popconfirm, Row, Space, Switch, Tag } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import {
   createModel,
@@ -37,10 +37,10 @@ const PRICE_TYPE: Record<string, string> = {
 };
 
 const PROTOCOLS = [
-  { value: 'openai-video-json', label: 'OpenAI Videos JSON（referenceImages，如 Muse2）' },
-  { value: 'openai-video', label: 'OpenAI Videos 标准（multipart）' },
-  { value: 'openai-multimodal-video', label: 'OpenAI Videos 扩展（首尾帧/多素材）' },
-  { value: 'grok2api', label: 'Grok2API（JSON + reference_images）' },
+  { value: 'openai-video-json', label: 'OpenAI Videos JSON' },
+  { value: 'openai-video', label: 'OpenAI Videos' },
+  { value: 'openai-multimodal-video', label: 'Videos 扩展协议' },
+  { value: 'grok2api', label: 'Grok2API' },
   { value: 'custom', label: '自定义脚本' },
 ];
 
@@ -270,15 +270,13 @@ export default function ModelPage() {
   ];
 
   return (
-    <PageContainer
-      title="模型管理"
-      subTitle="平台模型目录：每个模型独立配置价格、参数与上游渠道；开启「热门」将展示在主站模型广场顶部"
-    >
+    <PageContainer title="模型管理">
       <ProTable<any>
         headerTitle={false}
         actionRef={actionRef}
         rowKey="id"
         size="middle"
+        scroll={{ x: 'max-content' }}
         columns={columns}
         request={async (params) => {
           const res = await listModels({
@@ -297,12 +295,12 @@ export default function ModelPage() {
           </Button>,
         ]}
         pagination={{ defaultPageSize: 10, showSizeChanger: true }}
-        locale={{ emptyText: '还没有模型，点击右上角「新建模型」上架第一个模型' }}
+        locale={{ emptyText: '暂无模型' }}
       >
       <ModalForm
         title={editing ? '编辑模型' : '新建模型'}
         form={form}
-        width={680}
+        width="min(680px, 94vw)"
         open={open}
         onOpenChange={setOpen}
         modalProps={{ destroyOnClose: true }}
@@ -331,48 +329,66 @@ export default function ModelPage() {
           }
         }}
       >
-        <ProFormText name="modelKey" label="模型 ID" rules={[{ required: true }]} placeholder="上游模型名，如 Muse2-720p" />
-        <ProFormText name="displayName" label="显示名" rules={[{ required: true }]} placeholder="主站展示的名称" />
-        <ProFormSelect
-          name="type"
-          label="类型"
-          options={Object.entries(TYPE_LABEL).map(([value, v]) => ({ value, label: v.text }))}
-          rules={[{ required: true }]}
-        />
-        <ProFormText name="coverUrl" label="封面图 URL" placeholder="可选，主站模型广场展示" />
+        <Row gutter={12}>
+          <Col xs={24} sm={12}>
+            <ProFormText name="modelKey" label="模型 ID" rules={[{ required: true }]} placeholder="如 Muse2-720p" />
+          </Col>
+          <Col xs={24} sm={12}>
+            <ProFormText name="displayName" label="显示名" rules={[{ required: true }]} placeholder="主站展示名称" />
+          </Col>
+        </Row>
+        <Row gutter={12}>
+          <Col xs={24} sm={12}>
+            <ProFormSelect
+              name="type"
+              label="类型"
+              options={Object.entries(TYPE_LABEL).map(([value, v]) => ({ value, label: v.text }))}
+              rules={[{ required: true }]}
+            />
+          </Col>
+          <Col xs={24} sm={12}>
+            <ProFormSelect name="tags" label="标签" mode="tags" placeholder="回车添加" />
+          </Col>
+        </Row>
+        <ProFormText name="coverUrl" label="封面图 URL" placeholder="可选" />
         <ProFormTextArea name="description" label="简介" placeholder="可选" />
-        <ProFormSelect
-          name="tags"
-          label="标签"
-          mode="tags"
-          placeholder="输入后回车，如：写实、人物一致"
-        />
-        <Space size={16} style={{ width: '100%' }}>
-          <ProFormSelect
-            name="priceType"
-            label="计费方式"
-            width="sm"
-            options={[
-              { value: 'per_run', label: '按次' },
-              { value: 'per_second', label: '按秒' },
-              { value: 'per_image', label: '按张' },
-            ]}
-          />
-          <ProFormDigit name="price" label="单价（¥）" width="sm" min={0} fieldProps={{ precision: 4 }} />
-          <ProFormSwitch name="status" label="上架" />
-        </Space>
-        <Space size={16} style={{ width: '100%' }}>
-          <ProFormSwitch name="isHot" label="热门位" />
-          <ProFormDigit name="hotSort" label="热门排序" width="xs" min={0} />
-          <ProFormText name="hotBadge" label="热门角标" width="sm" placeholder="如：本周爆款" />
-        </Space>
-        <ProFormText name="durations" label="时长档位（秒）" placeholder="逗号分隔，如 4,6,8,10" />
-        <ProFormText name="resolutions" label="分辨率档位" placeholder="逗号分隔，如 480p,720p,1080p" />
-        <ProFormText name="ratios" label="画面比例" placeholder="逗号分隔，如 16:9,9:16,3:4" />
+        <Row gutter={12}>
+          <Col xs={12} sm={8}>
+            <ProFormSelect
+              name="priceType"
+              label="计费方式"
+              options={[
+                { value: 'per_run', label: '按次' },
+                { value: 'per_second', label: '按秒' },
+                { value: 'per_image', label: '按张' },
+              ]}
+            />
+          </Col>
+          <Col xs={12} sm={8}>
+            <ProFormDigit name="price" label="单价（¥）" min={0} fieldProps={{ precision: 4 }} />
+          </Col>
+          <Col xs={24} sm={8}>
+            <ProFormSwitch name="status" label="上架" />
+          </Col>
+        </Row>
+        <Row gutter={12}>
+          <Col xs={8} sm={6}>
+            <ProFormSwitch name="isHot" label="热门位" />
+          </Col>
+          <Col xs={8} sm={8}>
+            <ProFormDigit name="hotSort" label="热门排序" min={0} />
+          </Col>
+          <Col xs={8} sm={10}>
+            <ProFormText name="hotBadge" label="热门角标" placeholder="如 本周爆款" />
+          </Col>
+        </Row>
+        <ProFormText name="durations" label="时长档位（秒）" placeholder="如 4,6,8,10" />
+        <ProFormText name="resolutions" label="分辨率" placeholder="如 480p,720p,1080p" />
+        <ProFormText name="ratios" label="画面比例" placeholder="如 16:9,9:16,3:4" />
         <ProFormList
           name="channels"
-          label="渠道绑定（priority 1 为主渠道）"
-          creatorButtonProps={{ creatorButtonText: '添加渠道绑定' }}
+          label="渠道绑定"
+          creatorButtonProps={{ creatorButtonText: '添加渠道' }}
           copyIconProps={false}
           deleteIconProps={{ tooltipText: '移除' }}
         >
@@ -381,10 +397,9 @@ export default function ModelPage() {
             label="渠道"
             options={channelOptions}
             rules={[{ required: true }]}
-            width="sm"
           />
-          <ProFormDigit name="priority" label="优先级" width="xs" min={1} />
-          <ProFormSelect name="protocolScript" label="协议脚本" options={PROTOCOLS} width="sm" />
+          <ProFormDigit name="priority" label="优先级（1 为主渠道）" min={1} />
+          <ProFormSelect name="protocolScript" label="协议" options={PROTOCOLS} />
           <ProFormSwitch name="enabled" label="启用" />
         </ProFormList>
       </ModalForm>

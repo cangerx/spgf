@@ -70,12 +70,19 @@ const Login: React.FC = () => {
           {Settings.title && ` - ${Settings.title}`}
         </title>
       </Helmet>
-      <div style={{ flex: '1', padding: '96px 0 32px' }}>
+      <div
+        style={{
+          flex: '1',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '24px 16px',
+        }}
+      >
         <LoginForm
           contentStyle={{ minWidth: 280, maxWidth: '75vw' }}
           logo={<img alt="logo" src="/logo.svg" />}
           title="视频工坊"
-          subTitle="AI 视频创作平台 · 管理后台"
           onFinish={async (values) => {
             await handleSubmit(values as API.LoginParams);
           }}

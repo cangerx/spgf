@@ -152,15 +152,13 @@ export default function ChannelPage() {
   ];
 
   return (
-    <PageContainer
-      title="渠道管理"
-      subTitle="管理上游 AI 渠道，密钥加密存储；模型可绑定多渠道自动故障切换"
-    >
+    <PageContainer title="渠道管理">
       <ProTable<any>
         headerTitle={false}
         actionRef={actionRef}
         rowKey="id"
         size="middle"
+        scroll={{ x: 'max-content' }}
         columns={columns}
         request={async (params) => {
           const res = await listChannels({
@@ -188,12 +186,12 @@ export default function ChannelPage() {
           </Button>,
         ]}
         pagination={{ defaultPageSize: 10, showSizeChanger: true }}
-        locale={{ emptyText: '还没有渠道，点击右上角「新建渠道」接入你的第一个上游' }}
+        locale={{ emptyText: '暂无渠道' }}
       >
         <ModalForm
           title={editing ? '编辑渠道' : '新建渠道'}
           form={form}
-          width={560}
+          width="min(560px, 94vw)"
           open={open}
           onOpenChange={setOpen}
           modalProps={{ destroyOnClose: true }}
@@ -227,12 +225,12 @@ export default function ChannelPage() {
             name="baseUrl"
             label="Base URL"
             rules={[{ required: true }]}
-            placeholder="如 https://test.772.ee（不带 /v1）"
+            placeholder="如 https://test.772.ee"
           />
           <ProFormText.Password
             name="apiKey"
             label="API Key"
-            placeholder="新建必填；编辑时留空表示不修改"
+            placeholder="编辑时留空表示不修改"
             fieldProps={{ autoComplete: 'new-password' }}
           />
           <ProFormSelect

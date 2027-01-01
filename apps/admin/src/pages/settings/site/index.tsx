@@ -22,10 +22,7 @@ export default function SiteSettingsPage() {
   }, []);
 
   return (
-    <PageContainer
-      title="基础信息设置"
-      subTitle="站点名称、Logo、备案与联系方式，主站将读取这些配置"
-    >
+    <PageContainer title="基础信息设置">
       <Card style={{ maxWidth: 720 }}>
         <ProForm
           form={form}
@@ -49,51 +46,19 @@ export default function SiteSettingsPage() {
             label="站点名称"
             rules={[{ required: true, message: '请输入站点名称' }]}
             placeholder="如：视频工坊"
-            width="lg"
           />
-          <ProFormText
-            name="siteDescription"
-            label="站点描述"
-            placeholder="一句话介绍，展示在主站与 SEO 描述"
-            width="lg"
-          />
-          <ProFormText
-            name="siteLogo"
-            label="Logo URL"
-            placeholder="图片直链，留空使用默认图标"
-            width="lg"
-            fieldProps={{ type: 'url' }}
-          />
+          <ProFormText name="siteDescription" label="站点描述" placeholder="一句话介绍" />
+          <ProFormText name="siteLogo" label="Logo URL" placeholder="图片直链，留空用默认图标" fieldProps={{ type: 'url' }} />
           <ProFormTextArea
             name="announcement"
             label="全站公告"
-            placeholder="可选，展示在主站顶部（留空不展示）"
+            placeholder="可选"
             fieldProps={{ rows: 3, maxLength: 200, showCount: true }}
           />
-          <ProFormText
-            name="icp"
-            label="ICP 备案号"
-            placeholder="如：粤ICP备xxxxxxxx号"
-            width="lg"
-          />
-          <ProFormText
-            name="contactEmail"
-            label="客服邮箱"
-            placeholder="如：support@example.com"
-            width="lg"
-          />
-          <ProFormText
-            name="contactWechat"
-            label="客服微信 / QQ"
-            placeholder="客服联系方式，展示在帮助页"
-            width="lg"
-          />
-          <ProFormText
-            name="copyright"
-            label="版权信息"
-            placeholder="如：© 2027 视频工坊"
-            width="lg"
-          />
+          <ProFormText name="icp" label="ICP 备案号" placeholder="如：粤ICP备xxxxxxxx号" />
+          <ProFormText name="contactEmail" label="客服邮箱" placeholder="如：support@example.com" />
+          <ProFormText name="contactWechat" label="客服微信 / QQ" placeholder="可选" />
+          <ProFormText name="copyright" label="版权信息" placeholder="如：© 2027 视频工坊" />
         </ProForm>
       </Card>
     </PageContainer>
