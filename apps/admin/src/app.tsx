@@ -1,6 +1,8 @@
+import { UserOutlined } from '@ant-design/icons';
 import type { Settings as LayoutSettings } from '@ant-design/pro-components';
 import type { RequestConfig, RunTimeLayoutConfig } from '@umijs/max';
 import { history, Link } from '@umijs/max';
+import { Avatar, Space } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import React from 'react';
@@ -81,14 +83,20 @@ export const layout: RunTimeLayoutConfig = ({
       }
       return dom;
     },
-    actionsRender: () => [],
-    avatarProps: {
-      src: initialState?.currentUser?.avatar,
-      title: initialState?.currentUser?.name || '管理员',
-      render: (_, avatarChildren) => (
-        <AvatarDropdown>{avatarChildren}</AvatarDropdown>
-      ),
-    },
+    actionsRender: () => [
+      <AvatarDropdown key="user">
+        <Space size={8} style={{ cursor: 'pointer', padding: '0 4px' }}>
+          <Avatar
+            size={26}
+            icon={<UserOutlined />}
+            style={{ backgroundColor: '#1677ff' }}
+          />
+          <span style={{ fontSize: 14 }}>
+            {initialState?.currentUser?.name || '管理员'}
+          </span>
+        </Space>
+      </AvatarDropdown>,
+    ],
     // waterMarkProps: {
     //   content: initialState?.currentUser?.name,
     // },
