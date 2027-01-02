@@ -69,6 +69,14 @@ export async function testPayment({ db, call, env, password, login }) {
       sort: 1,
       enabled: true,
     });
+    const wallet = async (query = '') =>
+      (await (await v1('wallet' + query, undefined, userToken)).json()).data;
+    assert.equal((await v1('wallet')).status, 401);
+    assert.equal((await v1('wallet?current=0', undefined, userToken)).status, 400);
+    const initial = await wallet();
+    assert.equal(initial.balance, '0');
+    assert.equal(initial.total, 0);
+    assert(initial.plans.some((item) => item.id === plan.id));
     const created = await (
       await v1(
         'payments/orders',
@@ -128,6 +136,12 @@ export async function testPayment({ db, call, env, password, login }) {
       (await call('payments/orders?status=paid')).rows[0].tradeNo,
       'EPAY-1'
     );
+    const ledger = await wallet('?pageSize=1');
+    assert.equal(ledger.balance, '12');
+    assert.equal(ledger.total, 2);
+    assert.equal(ledger.rows.length, 1);
+    assert(!('remark' in ledger.rows[0]));
+    assert.notEqual(ledger.rows[0].id, (await wallet('?current=2&pageSize=1')).rows[0].id);
     const custom = await (
       await v1('payments/orders', { amount: '5.00', type: 'wxpay' }, userToken)
     ).json();
@@ -157,6 +171,8 @@ export async function testPayment({ db, call, env, password, login }) {
       { redirect: 'manual' }
     );
     assert.equal(redirect.status, 302);
+    assert.equal(new URL(redirect.headers.get('location')).pathname, '/wallet');
+    assert.equal((await wallet()).balance, '17');
     assert(redirect.headers.get('location').includes('status=paid'));
     await call('payments/config', { enabled: false }, 200, 'PUT');
     assert.equal(

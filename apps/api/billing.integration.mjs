@@ -4,7 +4,9 @@ import { once } from 'node:events';
 export async function testBilling({ db, call, env, password, passwordHash }) {
   let hits = 0,
     status = 'completed';
-  const mock = createServer((req, res) => {
+  const mock = createServer(async (req, res) => {
+    // 等待 multipart 请求写完再响应，避免客户端仍在上传时断开连接。
+    for await (const chunk of req) void chunk;
     res.setHeader('Content-Type', 'application/json');
     if (req.method === 'GET') return res.end(JSON.stringify({ status }));
     hits++;

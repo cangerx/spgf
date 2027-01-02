@@ -114,6 +114,49 @@ export default function registerPayments(
     const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
     return mapped ? mapped[1] : undefined;
   };
+  function pagination(query) {
+    const { current = '1', pageSize = '20' } = query;
+    if (
+      ![current, pageSize].every(
+        (v) => typeof v === 'string' && /^[1-9]\d{0,5}$/.test(v)
+      ) ||
+      +pageSize > 100
+    )
+      return null;
+    return {
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: (+current - 1) * +pageSize,
+      take: +pageSize,
+    };
+  }
+
+  // 同一快照内汇总余额与流水。只返回用户可见的任务信息。
+  app.get('/v1/wallet', userAuth, async (req, res) => {
+    const page = pagination(req.query);
+    if (!page) return fail(res, '分页参数无效');
+    const where = { userId: req.user.id };
+    const [summary, total, rows, plans] = await prisma.$transaction([
+      prisma.walletEntry.aggregate({ where, _sum: { amount: true } }),
+      prisma.walletEntry.count({ where }),
+      prisma.walletEntry.findMany({
+        where,
+        ...page,
+        select: {
+          id: true, kind: true, amount: true, balanceAfter: true, createdAt: true,
+          task: { select: { id: true, modelKey: true, charged: true, billingState: true } },
+        },
+      }),
+      prisma.rechargePlan.findMany({
+        where: { enabled: true },
+        orderBy: [{ sort: 'asc' }, { id: 'asc' }],
+        select: { id: true, name: true, amount: true, bonus: true },
+      }),
+    ], { isolationLevel: 'RepeatableRead' });
+    res.set('Cache-Control', 'no-store').json({
+      code: 0,
+      data: plain({ balance: String(summary._sum.amount ?? 0), total, rows, plans }),
+    });
+  });
   // ---------------- 主站充值 ----------------
   app.get('/v1/payments/config', async (_, res) => {
     const cfg = await configOf(prisma);
@@ -200,22 +243,14 @@ export default function registerPayments(
     });
   });
   app.get('/v1/payments/orders', userAuth, async (req, res) => {
-    const { current = '1', pageSize = '20' } = req.query;
-    if (
-      ![current, pageSize].every(
-        (v) => typeof v === 'string' && /^[1-9]\d{0,5}$/.test(v)
-      ) ||
-      +pageSize > 100
-    )
-      return fail(res, '分页参数无效');
+    const page = pagination(req.query);
+    if (!page) return fail(res, '分页参数无效');
     const where = { userId: req.user.id };
     const [total, rows] = await prisma.$transaction([
       prisma.paymentOrder.count({ where }),
       prisma.paymentOrder.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
-        skip: (+current - 1) * +pageSize,
-        take: +pageSize,
+        ...page,
       }),
     ]);
     res.json({ code: 0, data: { total, rows: plain(rows) } });
@@ -273,7 +308,10 @@ export default function registerPayments(
       epayVerify(data, key) &&
       data.pid === cfg.pid &&
       data.trade_status === 'TRADE_SUCCESS';
-    const target = cfg.returnUrl || baseOf(req);
+    // 后台可直接配置主站地址，也可能指向本回调，避免重复跳转。
+    const wallet = new URL('/wallet', process.env.WEB_BASE_URL || baseOf(req));
+    const target = cfg.returnUrl && !new URL(cfg.returnUrl).pathname.replace(/\/+$/, '').endsWith('/v1/payments/return')
+      ? cfg.returnUrl : wallet;
     try {
       const u = new URL(target);
       u.searchParams.set('out_trade_no', data.out_trade_no || '');
