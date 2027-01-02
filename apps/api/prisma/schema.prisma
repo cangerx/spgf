@@ -339,3 +339,26 @@ model ContentReview {
   @@index([userId, createdAt])
   @@map("content_reviews")
 }
+
+model ChannelCheck {
+  id        BigInt   @id @default(autoincrement())
+  channelId BigInt
+  checkedAt DateTime
+  ok        Boolean
+  latencyMs Int
+  message   String
+  automatic Boolean
+
+  @@index([channelId, checkedAt])
+  @@index([checkedAt])
+  @@map("channel_checks")
+}
+
+model DailyReconciliation {
+  day       String   @id
+  checkedAt DateTime
+  automatic Boolean
+  channels  Json
+
+  @@map("daily_reconciliations")
+}

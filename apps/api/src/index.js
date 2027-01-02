@@ -1,6 +1,7 @@
 import registerModeration from './routes/moderation.js';
 import express from 'express';
 import registerFinance from './routes/finance.js';
+import { startMonitoring } from './lib/monitor-jobs.js';
 import registerOperations from './routes/operations.js';
 import registerPayments from './routes/payments.js';
 import cors from 'cors';
@@ -194,7 +195,8 @@ registerStorageRoutes(app, { prisma, auth, requireRole, writeAudit, userAuth });
 registerAuthRoutes(app, { prisma, JWT_SECRET });
 registerModeration(app, { prisma, auth, requireRole, userAuth, writeAudit });
 registerGatewayRoutes(app, { prisma, userAuth });
-registerFinance(app, { prisma, auth, requireRole });
+registerFinance(app, { prisma, auth, requireRole, writeAudit });
+startMonitoring(prisma);
 registerOperations(app, { prisma, auth, requireRole });
 registerPayments(app, { prisma, auth, requireRole, userAuth, writeAudit });
 

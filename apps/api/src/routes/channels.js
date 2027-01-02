@@ -1,3 +1,4 @@
+import { channelStats, monitorKey, checkChannel } from '../lib/channel-monitor.js';
 import { encryptSecret, decryptSecret, maskKey } from '../lib/secrets.js';
 
 const CHANNEL_TYPES = ['newapi', 'openai_compatible', 'official', 'custom'];
@@ -21,30 +22,35 @@ const fmt = (c) => {
   };
 };
 
-async function testChannel(c) {
-  const key = c.apiKeyEnc ? decryptSecret(c.apiKeyEnc) : null;
-  const base = String(c.baseUrl || '').replace(/\/+$/, '');
-  if (!base) return { ok: false, msg: 'Base URL 为空' };
-  const headers = key ? { Authorization: `Bearer ${key}` } : {};
-  const urls = [`${base}/v1/models`, `${base}/models`];
-  let lastMsg = '未知错误';
-  for (const url of urls) {
-    try {
-      const r = await fetch(url, { headers, signal: AbortSignal.timeout(12000) });
-      if (r.ok) {
-        const j = await r.json().catch(() => null);
-        const count = Array.isArray(j?.data) ? j.data.length : 0;
-        return { ok: true, msg: `连通成功，发现 ${count} 个模型` };
-      }
-      lastMsg = `HTTP ${r.status}`;
-    } catch (e) {
-      lastMsg = e.name === 'TimeoutError' ? '连接超时' : e.message;
-    }
-  }
-  return { ok: false, msg: lastMsg };
-}
-
 export default function registerChannelRoutes(app, { prisma, auth, requireRole, writeAudit }) {
+  // 与渠道管理共用 superadmin / operator 权限。
+  app.get('/api/admin/channels/monitor', async (req, res) => {
+    const days = req.query.days ?? '1';
+    if (!['1', '7', '30'].includes(days)) return res.status(400).json({ message: '统计周期无效' });
+    res.json({ code: 0, data: await channelStats(prisma, Number(days)) });
+  });
+
+  app.put('/api/admin/channels/monitor', async (req, res) => {
+    const minutes = req.body?.minutes;
+    if (![0, 5, 15, 30, 60].includes(minutes))
+      return res.status(400).json({ message: '检测间隔无效' });
+    await prisma.setting.upsert({
+      where: { key: monitorKey }, create: { key: monitorKey, value: minutes }, update: { value: minutes },
+    });
+    await writeAudit(req, 'channel.monitor', 'settings', monitorKey, { minutes });
+    res.json({ code: 0, data: { minutes } });
+  });
+
+  app.get('/api/admin/channels/:id/checks', async (req, res) => {
+    if (!/^[1-9]\d{0,17}$/.test(req.params.id)) return res.status(400).json({ message: '渠道编号无效' });
+    const rows = await prisma.channelCheck.findMany({
+      where: { channelId: BigInt(req.params.id) },
+      orderBy: { checkedAt: 'desc' }, take: 20,
+      select: { checkedAt: true, automatic: true, ok: true, latencyMs: true, message: true },
+    });
+    res.json({ code: 0, data: rows });
+  });
+
   // 列表
   app.get('/api/admin/channels', auth, async (req, res) => {
     const { current = '1', pageSize = '20', keyword = '' } = req.query;
@@ -75,11 +81,12 @@ export default function registerChannelRoutes(app, { prisma, auth, requireRole, 
 
   // 新建
   app.post('/api/admin/channels', auth, requireRole('superadmin', 'operator'), async (req, res) => {
-    const { name, type = 'newapi', baseUrl, apiKey, remark } = req.body || {};
+    const { name, type = 'newapi', baseUrl, apiKey, remark, status = 1 } = req.body || {};
     if (!name || !baseUrl) return res.status(400).json({ code: 'BAD_REQUEST', message: '名称和 Base URL 必填' });
     if (!CHANNEL_TYPES.includes(type)) return res.status(400).json({ code: 'BAD_REQUEST', message: '不支持的渠道类型' });
+    if (![0, 1].includes(status)) return res.status(400).json({ message: '渠道状态无效' });
     const c = await prisma.channel.create({
-      data: { name, type, baseUrl, apiKeyEnc: encryptSecret(apiKey), remark },
+      data: { name, type, baseUrl, status, apiKeyEnc: encryptSecret(apiKey), remark },
     });
     await writeAudit(req, 'channel.create', 'channel', c.id, { name, type, baseUrl });
     res.json({ code: 0, data: fmt(c) });
@@ -96,6 +103,11 @@ export default function registerChannelRoutes(app, { prisma, auth, requireRole, 
     if (remark !== undefined) data.remark = remark;
     if (status !== undefined) data.status = Number(status);
     if (apiKey) data.apiKeyEnc = encryptSecret(apiKey);
+    if (apiKey || baseUrl !== undefined) {
+      const current = await prisma.channel.findUnique({ where: { id }, select: { baseUrl: true } });
+      if (apiKey || baseUrl !== current?.baseUrl)
+        Object.assign(data, { lastTestAt: null, lastTestOk: null, lastTestMsg: null });
+    }
     const c = await prisma.channel.update({ where: { id }, data });
     await writeAudit(req, 'channel.update', 'channel', id, { name: c.name });
     res.json({ code: 0, data: fmt(c) });
@@ -116,11 +128,8 @@ export default function registerChannelRoutes(app, { prisma, auth, requireRole, 
     const id = BigInt(req.params.id);
     const c = await prisma.channel.findUnique({ where: { id } });
     if (!c) return res.status(404).json({ code: 'NOT_FOUND', message: '渠道不存在' });
-    const result = await testChannel(c);
-    const updated = await prisma.channel.update({
-      where: { id },
-      data: { lastTestAt: new Date(), lastTestOk: result.ok, lastTestMsg: result.msg },
-    });
-    res.json({ code: 0, data: { ok: result.ok, msg: result.msg, channel: fmt(updated) } });
+    const result = await checkChannel(prisma, c);
+    if (!result) return res.status(409).json({ message: '渠道已更新，请重新检测' });
+    res.json({ code: 0, data: { ...result, channel: fmt(result.channel) } });
   });
 }

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { reconcile, reconciliationKey, yesterday } from '../lib/monitor-jobs.js';
 import { Prisma } from '@prisma/client';
 
 function check(ok, message, status = 400) {
@@ -97,7 +98,7 @@ export async function postEntry(
   return entry;
 }
 
-export default function finance(app, { prisma, auth, requireRole }) {
+export default function finance(app, { prisma, auth, requireRole, writeAudit }) {
   const router = Router();
   app.use(
     '/api/admin/finance',
@@ -105,6 +106,30 @@ export default function finance(app, { prisma, auth, requireRole }) {
     requireRole('superadmin', 'finance'),
     router
   );
+  router.get('/reconciliations', async (_req, res) => {
+    const [setting, rows] = await Promise.all([
+      prisma.setting.findUnique({ where: { key: reconciliationKey } }),
+      prisma.dailyReconciliation.findMany({ orderBy: { day: 'desc' }, take: 30 }),
+    ]);
+    reply(res, { enabled: setting?.value === true, yesterday: yesterday(), rows });
+  });
+  router.put('/reconciliations', async (req, res) => {
+    const enabled = req.body?.enabled;
+    check(typeof enabled === 'boolean', '请指定是否开启每日对账');
+    await prisma.setting.upsert({
+      where: { key: reconciliationKey }, create: { key: reconciliationKey, value: enabled },
+      update: { value: enabled },
+    });
+    await writeAudit(req, 'finance.reconciliation.schedule', 'settings', reconciliationKey, { enabled });
+    reply(res, { enabled });
+  });
+  router.post('/reconciliations', async (req, res) => {
+    const day = req.body?.day;
+    check(typeof day === 'string' && day <= yesterday(), '只能对已结束的自然日进行核对');
+    const row = await reconcile(prisma, day, false);
+    await writeAudit(req, 'finance.reconciliation.run', 'reconciliation', day, { channels: row.channels.length });
+    reply(res, row);
+  });
   router.get('/report', async (req, res) => {
     const { financeReport } = await import('../lib/finance-report.js');
     reply(res, await financeReport(prisma, req.query));

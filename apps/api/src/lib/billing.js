@@ -66,7 +66,7 @@ function channelCost(binding, units, referenceUnits) {
 
 export async function switchChannel(db, task, binding, reason) {
   const { quote, meta } = task;
-  const change = { from: quote.channelName, to: binding.channel.name, reason };
+  const change = { fromId: String(task.channelId), from: quote.channelName, to: binding.channel.name, reason };
   // 先保存渠道，再发起下一次提交。只允许未受理的预占任务切换。
   return db.generationTask.update({
     where: { id: task.id, billingState: 'held', upstreamId: null, channelId: task.channelId },

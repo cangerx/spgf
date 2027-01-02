@@ -118,7 +118,7 @@ export async function testRisk({ db, call, env, password, passwordHash, login })
     const row = await task(success);
     assert.equal(row.billingState, 'settled');
     assert.equal(row.meta.count, 1);
-    assert.deepEqual(row.meta.failovers, [{ from: 'primary', to: 'backup', reason: 'HTTP 429' }]);
+    assert.deepEqual(row.meta.failovers, [{ fromId: String(bindings[0].channelId), from: 'primary', to: 'backup', reason: 'HTTP 429' }]);
     assert.equal(row.channelId, bindings[2].channelId);
     assert.equal(String(row.estimatedCost), '0.04');
     assert.deepEqual(row.entries.map(e => e.kind).sort(), ['hold', 'settle']);
