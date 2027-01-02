@@ -17,6 +17,7 @@ export default defineConfig({
       },
     },
   ],
+  optimizeDeps: { exclude: ['@umijs/max'] },
   resolve: {
     alias: {
       '@': join(__dirname, 'src'),

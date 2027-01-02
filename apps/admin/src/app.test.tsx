@@ -37,7 +37,7 @@ vi.mock('@ant-design/pro-components', () => ({
 }));
 
 vi.mock('@ant-design/icons', () => ({
-  LinkOutlined: () => null,
+  UserOutlined: () => null,
 }));
 
 vi.mock('./requestErrorConfig', () => ({
