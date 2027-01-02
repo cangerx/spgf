@@ -31,7 +31,7 @@ export default [
     path: '/overview',
     name: '运营概览',
     icon: 'dashboard',
-    component: './operations',
+    component: './operations/Overview',
   },
   // 旧地址兼容
   {

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { operationsOverview } from '../lib/operations-overview.js';
 
 const json = (value) =>
   JSON.parse(
@@ -26,35 +27,9 @@ export default function registerOperations(app, { prisma, auth, requireRole }) {
   const router = Router();
   app.use('/api/admin/ops', auth, router);
   router.get('/overview', async (req, res) => {
-    const since = new Date(Date.now() - 7 * 86400000);
-    const where = { createdAt: { gte: since } };
-    const [users, joined, states, popular] = await prisma.$transaction([
-      prisma.user.count(),
-      prisma.user.count({ where }),
-      prisma.generationTask.groupBy({ by: ['status'], where, _count: true }),
-      prisma.generationTask.groupBy({
-        by: ['modelKey'],
-        where,
-        _count: { id: true },
-        orderBy: { _count: { id: 'desc' } },
-        take: 10,
-      }),
-    ]);
-    const count = (list) =>
-      states.reduce(
-        (sum, r) => sum + (!list || list.includes(r.status) ? r._count : 0),
-        0
-      );
-    const success = count(['completed', 'succeeded', 'success']);
-    const failed = count(['failed', 'error', 'canceled', 'cancelled']);
-    send(res, {
-      users,
-      joined,
-      tasks: count(),
-      success,
-      failed,
-      popular: popular.map((r) => ({ model: r.modelKey, total: r._count.id })),
-    });
+    const { days = '7' } = req.query;
+    if (!['7', '14', '30'].includes(days)) return bad(res, '统计周期无效');
+    send(res, await operationsOverview(prisma, Number(days)));
   });
   router.get('/user/:id', async (req, res) => {
     if (!validId(req.params.id)) return bad(res, '用户 ID 无效');

@@ -11,10 +11,6 @@ import {
 import {
   App,
   Button,
-  Card,
-  Col,
-  Row,
-  Statistic,
   Table,
   Tag,
   Drawer,
@@ -58,56 +54,6 @@ function useData(path: string) {
     };
   }, [path]);
   return data;
-}
-function Overview() {
-  const d = useData('overview');
-  return (
-    <PageContainer title="运营概览">
-      {!d ? (
-        d === null ? (
-          <Alert type="error" title="统计加载失败" />
-        ) : (
-          <Spin />
-        )
-      ) : (
-        <>
-          <Row gutter={[16, 16]}>
-            {Object.entries({
-              总用户: d.users,
-              '近 7 天新增': d.joined,
-              '近 7 天任务': d.tasks,
-              已完成: d.success,
-              失败或取消: d.failed,
-              终态成功率:
-                d.success + d.failed
-                  ? `${((100 * d.success) / (d.success + d.failed)).toFixed(
-                      1
-                    )}%`
-                  : '—',
-            }).map(([title, value]) => (
-              <Col key={title} xs={12} md={8} xl={4}>
-                <Card size="small">
-                  <Statistic title={title} value={String(value)} />
-                </Card>
-              </Col>
-            ))}
-          </Row>
-          <Card title="近 7 天模型用量" style={{ marginTop: 16 }}>
-            <Table
-              size="small"
-              rowKey="model"
-              pagination={false}
-              dataSource={d.popular}
-              columns={[
-                { title: '模型', dataIndex: 'model' },
-                { title: '任务数', dataIndex: 'total', align: 'right' },
-              ]}
-            />
-          </Card>
-        </>
-      )}
-    </PageContainer>
-  );
 }
 function Profile({ user }: any) {
   const d = useData('user/' + user.id);
@@ -463,9 +409,5 @@ function Records({ view }: { view: string }) {
 }
 export default function Operations() {
   const view = useLocation().pathname.split('/').filter(Boolean).pop()!;
-  return view === 'overview' ? (
-    <Overview />
-  ) : (
-    <Records key={view} view={view} />
-  );
+  return <Records key={view} view={view} />;
 }

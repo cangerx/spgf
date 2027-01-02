@@ -100,9 +100,11 @@ export const layout: RunTimeLayoutConfig = ({
     // waterMarkProps: {
     //   content: initialState?.currentUser?.name,
     // },
+    style: { minHeight: '100dvh' },
     footerRender: () => (
-      <div
+      <footer
         style={{
+          marginTop: 'auto',
           textAlign: 'center',
           padding: '12px 0 16px',
           color: '#999',
@@ -110,7 +112,7 @@ export const layout: RunTimeLayoutConfig = ({
         }}
       >
         视频工坊 · 管理后台
-      </div>
+      </footer>
     ),
     onPageChange: () => {
       const { location } = history;

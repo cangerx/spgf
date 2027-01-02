@@ -162,7 +162,32 @@ try {
   assert.equal(audit.total, 1);
   assert(!JSON.stringify(audit).includes('passwordHash'));
   console.log('PASS administrator lifecycle, login logs, revocation and audit');
-  assert.equal((await call('ops/overview')).success, 1);
+  await call('ops/overview?days=365', undefined, 400);
+  const overview = await call('ops/overview');
+  assert.equal(overview.success, 1);
+  assert.equal(overview.trend.length, 7);
+  assert.equal(overview.joined, 1);
+  assert.deepEqual(overview.kinds, [{ kind: 'video', total: 1 }]);
+  const start = Date.parse(overview.trend[0].date + 'T00:00:00+08:00');
+  await db.generationTask.createMany({
+    data: [
+      { id: 'before', status: 'error', createdAt: new Date(start - 1) },
+      { id: 'boundary', status: 'cancelled', createdAt: new Date(start) },
+      { id: 'active', status: 'running', createdAt: new Date(start + 1) },
+    ].map(row => ({ ...row, modelKey: 'image-test', kind: 'image' })),
+  });
+  const stats = await call('ops/overview?days=7');
+  assert.equal(stats.trend[0].failed, 1);
+  assert.equal(stats.trend[1].tasks, 0);
+  assert.equal(stats.previous.failed, 1);
+  assert.equal(stats.tasks, 3);
+  assert.deepEqual(stats.popular[0], { model: 'image-test', total: 2 });
+  for (const days of [14, 30]) {
+    const longer = await call('ops/overview?days=' + days);
+    assert.equal(longer.trend.length, days);
+    assert.equal(longer.failed, 2);
+    assert.equal(longer.tasks, 4);
+  }
   assert.equal(
     (await call(`ops/tasks?userId=${userId}&status=completed`)).total,
     1
