@@ -369,6 +369,7 @@ model ChannelBalance {
   channel   Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
   minutes   Int @default(0)
   threshold BigInt?
+  thresholdUsd Decimal? @db.Decimal(16, 6)
   checkedAt DateTime?
   successAt DateTime?
   error     String?

@@ -14,12 +14,16 @@ export async function testBalance({ db, call, login }) {
   await login('operator');
   const key = 'sk-balance-fixture';
   let hits = 0;
-  let status = 200;
+  let status = 200, rate = 500000;
   let data = {
     total_available: 10, total_used: 90, unlimited_quota: false,
     user_quota: { total_available: 8, total_used: 222 }, expires_at: 0,
   };
   const mock = createServer((req, res) => {
+    if (req.url === '/api/status') {
+      assert.equal(req.headers.authorization, undefined);
+      return res.end(JSON.stringify({ data: { quota_per_unit: rate } }));
+    }
     hits++;
     if (req.url !== '/api/usage/token/' || req.headers.authorization !== 'Bearer ' + key)
       return res.writeHead(401).end();
@@ -49,6 +53,15 @@ export async function testBalance({ db, call, login }) {
     assert.deepEqual(first.low, ['令牌', '账户']);
     assert.equal(first.snapshot.accountUsed, 222);
     assert.equal(first.snapshot.used, 90);
+    assert.deepEqual(first.usd, {
+      account: 0.000016, token: 0.00002, accountUsed: 0.000444, used: 0.00018,
+      threshold: 0.00002, defaultRate: false,
+    });
+    for (const thresholdUsd of [-1, '1', 0.0000001, 10000000000])
+      await call(endpoint, { minutes: 5, thresholdUsd }, 400, 'PUT');
+    const policy = await call(endpoint, { minutes: 5, thresholdUsd: 0.000017 }, 200, 'PUT');
+    assert.deepEqual(policy.low, ['账户']);
+    assert.equal(policy.usd.threshold, 0.000017);
     assert(!JSON.stringify(first).includes(key));
     status = 429;
     const failed = await call(endpoint, {});
@@ -56,6 +69,12 @@ export async function testBalance({ db, call, login }) {
     assert.equal(failed.successAt, first.successAt);
     assert.deepEqual(failed.snapshot, first.snapshot);
     status = 200;
+    rate = 1000000;
+    const changed = await call(endpoint, {});
+    assert.equal(changed.usd.threshold, 0.000017);
+    assert.deepEqual(changed.low, ['令牌', '账户']);
+    rate = 0;
+    assert.equal((await call(endpoint, {})).usd.account, 0.000008);
     data = { total_available: null };
     const invalid = await call(endpoint, {});
     assert(invalid.error);
@@ -80,7 +99,7 @@ export async function testBalance({ db, call, login }) {
     assert.equal((await get()).minutes, 0);
     await login('superadmin');
     const audit = await call('audit-logs?action=channel.balance.policy');
-    assert.equal(audit.total, 2);
+    assert.equal(audit.total, 3);
     assert(!JSON.stringify(audit).includes(key));
     console.log('PASS balance schedule, thresholds, account scope, stale data, expiry, disabled channels and key rotation');
   } finally {

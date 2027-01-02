@@ -1,4 +1,4 @@
-import { balanceView, intervals, refreshBalance } from '../lib/channel-balance.js';
+import { balanceView, balancePolicy, refreshBalance } from '../lib/channel-balance.js';
 import { channelStats, monitorKey, checkChannel } from '../lib/channel-monitor.js';
 import { encryptSecret, decryptSecret, maskKey } from '../lib/secrets.js';
 
@@ -70,17 +70,15 @@ export default function registerChannelRoutes(app, { prisma, auth, requireRole, 
       next();
     })
     .put(async (req, res) => {
-      const { minutes, threshold } = req.body ?? {};
-      if (!intervals.includes(minutes) || (threshold !== null &&
-          (!Number.isSafeInteger(threshold) || threshold < 0)))
-        return res.status(400).json({ message: '请检查查询间隔与提醒阈值' });
+      const policy = balancePolicy(req.body ?? {});
+      if (!policy) return res.status(400).json({ message: '请检查查询间隔与提醒金额，美元金额最多六位小数' });
       const channelId = req.channel.id;
-      const policy = { minutes, threshold: threshold == null ? null : BigInt(threshold) };
       const balance = await prisma.channelBalance.upsert({
         where: { channelId }, create: { channelId, ...policy }, update: policy,
       });
-      await writeAudit(req, 'channel.balance.policy', 'channel', channelId, { minutes, threshold });
-      res.json({ code: 0, data: balanceView({ ...req.channel, balance }) });
+      const view = balanceView({ ...req.channel, balance });
+      await writeAudit(req, 'channel.balance.policy', 'channel', channelId, { minutes: policy.minutes, thresholdUsd: view.usd.threshold });
+      res.json({ code: 0, data: view });
     })
     .post(async (req, res) => {
       if (req.channel.status !== 1) return res.status(409).json({ message: '渠道已停用' });

@@ -1,6 +1,39 @@
+import { Prisma } from '@prisma/client';
 import { upstreamBase, upstreamKey } from './gateway.js';
 
 export const intervals = [0, 5, 15, 30, 60];
+
+// New API 的 quota_per_unit 是每美元点数。只在展示与设置阈值时换算。
+const defaultRate = 500000;
+async function fetchRate(base) {
+  try {
+    const response = await fetch(base + '/api/status', {
+      redirect: 'error', signal: AbortSignal.timeout(3000),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    const body = await response.json();
+    const rate = body?.data?.quota_per_unit;
+    return body?.success !== false && Number.isSafeInteger(rate) && rate > 0 ? rate : null;
+  } catch {
+    return null;
+  }
+}
+
+export function balancePolicy({ minutes, threshold, thresholdUsd }) {
+  if (!intervals.includes(minutes)) return null;
+  // 兼容旧客户端的点数阈值，新设置直接以美元保存。
+  if (thresholdUsd === undefined) {
+    if (threshold !== null && (!Number.isSafeInteger(threshold) || threshold < 0)) return null;
+    return { minutes, threshold: threshold == null ? null : BigInt(threshold), thresholdUsd: null };
+  }
+  if (threshold !== undefined || (thresholdUsd !== null &&
+      (!Number.isFinite(thresholdUsd) || thresholdUsd < 0 || thresholdUsd > 9999999999 ||
+       new Prisma.Decimal(thresholdUsd).decimalPlaces() > 6))) return null;
+  return { minutes, thresholdUsd, threshold: null };
+}
 
 function parseUsage(body) {
   const data = body?.data;
@@ -41,7 +74,9 @@ async function queryUsage(channel) {
       await response.body?.cancel();
       return { error: `上游返回 HTTP ${response.status}` };
     }
-    return parseUsage(await response.json());
+    const usage = parseUsage(await response.json());
+    if (usage.snapshot) usage.snapshot.quotaPerUsd = await fetchRate(base);
+    return usage;
   } catch (e) {
     return { error: signal.aborted ? '查询超时' :
       e instanceof SyntaxError ? '上游响应格式异常' : '无法连接上游' };
@@ -51,13 +86,21 @@ async function queryUsage(channel) {
 export function balanceView({ id, name, status, balance }) {
   const { minutes = 0, threshold, checkedAt, successAt, error, snapshot } = balance ?? {};
   const limit = threshold == null ? null : Number(threshold);
+  const rate = snapshot?.quotaPerUsd ?? defaultRate;
+  const dollars = value => value == null ? null : new Prisma.Decimal(value).div(rate).toNumber();
+  const usd = {
+    token: dollars(snapshot?.token), used: dollars(snapshot?.used),
+    account: dollars(snapshot?.account), accountUsed: dollars(snapshot?.accountUsed),
+    threshold: balance?.thresholdUsd?.toNumber() ?? dollars(limit), defaultRate: !snapshot?.quotaPerUsd,
+  };
   const low = [];
-  if (snapshot && limit != null) {
-    if (snapshot.token != null && snapshot.token <= limit) low.push('令牌');
-    if (snapshot.account != null && snapshot.account <= limit) low.push('账户');
+  const cutoff = balance?.thresholdUsd?.times(rate).floor().toNumber() ?? limit;
+  if (snapshot && cutoff != null) {
+    if (snapshot.token != null && snapshot.token <= cutoff) low.push('令牌');
+    if (snapshot.account != null && snapshot.account <= cutoff) low.push('账户');
   }
   return {
-    id: String(id), name, status, minutes, threshold: limit, low,
+    id: String(id), name, status, minutes, threshold: limit, low, usd,
     checkedAt: checkedAt ?? null, successAt: successAt ?? null,
     error: error ?? null, snapshot: snapshot ?? null,
     expired: !!snapshot?.expiresAt && Date.parse(snapshot.expiresAt) <= Date.now(),
@@ -77,6 +120,8 @@ export async function refreshBalance(db, channel, automatic = false) {
         current.baseUrl !== channel.baseUrl || current.apiKeyEnc !== channel.apiKeyEnc ||
         (automatic && !current.balance?.minutes)) return null;
     if (current.balance?.checkedAt >= checkedAt) return balanceView(current);
+    if (patch.snapshot && !patch.snapshot.quotaPerUsd && current.balance?.snapshot?.quotaPerUsd)
+      patch.snapshot.quotaPerUsd = current.balance.snapshot.quotaPerUsd;
     const balance = await tx.channelBalance.upsert({
       where: { channelId: id }, create: { channelId: id, ...patch }, update: patch,
     });

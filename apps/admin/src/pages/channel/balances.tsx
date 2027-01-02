@@ -15,8 +15,9 @@ import { useEffect, useState } from 'react';
 import { API_BASE } from '@/services/ant-design-pro/api';
 
 const base = `${API_BASE}/api/admin/channels`;
-type Policy = { minutes: number; threshold: number | null };
-type Balance = Policy & {
+type Policy = { minutes: number; thresholdUsd: number | null };
+type Balance = {
+  minutes: number;
   id: string;
   name: string;
   status: number;
@@ -25,25 +26,36 @@ type Balance = Policy & {
   low: string[];
   expired: boolean;
   error: string | null;
-  snapshot: {
+  usd: {
     token: number | null;
     used: number;
-    unlimited: boolean;
     account: number | null;
     accountUsed: number | null;
+    threshold: number | null;
+    defaultRate: boolean;
+  };
+  snapshot: {
+    unlimited: boolean;
     expiresAt: string | null;
   } | null;
 };
 
 const time = (value: string | null) =>
   value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
-const quota = (value?: number | null) => value?.toLocaleString('zh-CN') ?? '—';
+const usd = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 6,
+});
+const money = (value: number | null) =>
+  value == null ? '—' : usd.format(value);
 const interval = (minutes: number) => (minutes ? `每 ${minutes} 分钟` : '关闭');
 
 function Status({ row }: { row: Balance }) {
   if (!row.status) return <Tag>已停用</Tag>;
   if (!row.checkedAt) return <Tag>未查询</Tag>;
-  const unknown = row.snapshot?.unlimited && row.snapshot.account == null;
+  const unknown = row.snapshot?.unlimited && row.usd.account == null;
   return (
     <Space orientation="vertical" size={2}>
       {row.error && <Tag color="error">{row.error}</Tag>}
@@ -126,7 +138,7 @@ export default function ChannelBalances() {
       }
     >
       <p>
-        数值使用上游原始额度。账户余额需要上游授权，令牌不限额时仍受账户余额约束。列表每分钟读取一次已保存的结果。
+        金额以美元（USD）显示。账户余额需要上游授权，令牌不限额时仍受账户余额约束。列表每分钟读取一次已保存的结果。
       </p>
       {failed && <p role="alert">读取失败，列表数据可能已过期，请刷新重试。</p>}
       <Table<Balance>
@@ -139,9 +151,10 @@ export default function ChannelBalances() {
         expandable={{
           expandedRowRender: (r) => (
             <Space wrap size="large">
+              {r.usd.defaultRate && <span>按 New API 默认比例估算</span>}
               <span>最近查询 {time(r.checkedAt)}</span>
-              <span>令牌已用 {quota(r.snapshot?.used)}</span>
-              <span>账户已用 {quota(r.snapshot?.accountUsed)}</span>
+              <span>令牌已用 {money(r.usd.used)}</span>
+              <span>账户已用 {money(r.usd.accountUsed)}</span>
               <span>令牌到期 {time(r.snapshot?.expiresAt ?? null)}</span>
             </Space>
           ),
@@ -152,16 +165,16 @@ export default function ChannelBalances() {
           {
             title: '账户余额',
             render: (_, r) =>
-              r.snapshot?.account == null && r.snapshot
+              r.usd.account == null && r.snapshot
                 ? '未提供'
-                : quota(r.snapshot?.account),
+                : money(r.usd.account),
           },
           {
             title: '令牌剩余',
             render: (_, r) =>
-              r.snapshot?.unlimited ? '不限额' : quota(r.snapshot?.token),
+              r.snapshot?.unlimited ? '不限额' : money(r.usd.token),
           },
-          { title: '提醒阈值', render: (_, r) => quota(r.threshold) },
+          { title: '提醒阈值', render: (_, r) => money(r.usd.threshold) },
           { title: '自动查询', render: (_, r) => interval(r.minutes) },
           { title: '最近成功时间', render: (_, r) => time(r.successAt) },
           {
@@ -185,7 +198,7 @@ export default function ChannelBalances() {
                     setEditing(r);
                     form.setFieldsValue({
                       minutes: r.minutes,
-                      threshold: r.threshold,
+                      thresholdUsd: r.usd.threshold,
                     });
                   }}
                 >
@@ -211,7 +224,7 @@ export default function ChannelBalances() {
             if (editing)
               void update(editing.id, {
                 minutes: values.minutes,
-                threshold: values.threshold ?? null,
+                thresholdUsd: values.thresholdUsd ?? null,
               });
           }}
         >
@@ -228,23 +241,24 @@ export default function ChannelBalances() {
             />
           </Form.Item>
           <Form.Item
-            name="threshold"
-            label="低余额提醒阈值"
+            name="thresholdUsd"
+            label="低余额提醒阈值（美元）"
             extra="账户或有限令牌的剩余额度小于等于该值时，列表会显示提醒。留空关闭提醒，填 0 仅提醒额度耗尽。"
             rules={[
               {
-                type: 'integer',
+                type: 'number',
                 min: 0,
-                max: Number.MAX_SAFE_INTEGER,
-                message: '请输入非负整数',
+                max: 9999999999,
+                message: '请输入有效的非负金额',
               },
             ]}
           >
             <InputNumber
               min={0}
-              precision={0}
+              precision={6}
+              prefix="$"
               style={{ width: '100%' }}
-              placeholder="按上游原始额度填写"
+              placeholder="请输入美元金额"
             />
           </Form.Item>
         </Form>
