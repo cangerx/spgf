@@ -9,6 +9,7 @@ import CanvasProjectPage from "@infinite-canvas/workbench/pages/canvas/project";
 import CreatePage from "@infinite-canvas/workbench/pages/create";
 import CreateHistoryPage from "@infinite-canvas/workbench/pages/create/history";
 import HomePage from "@infinite-canvas/workbench/pages/home";
+import WalletPage from "@/pages/wallet";
 import LoginPage from "@/pages/login";
 import NotFound from "@infinite-canvas/workbench/pages/not-found";
 import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
@@ -30,6 +31,7 @@ export const router = createBrowserRouter([
             { path: "/", element: <HomePage /> },
             { path: "/create/history", element: <CreateHistoryPage /> },
             { path: "/create", element: <CreatePage /> },
+            { path: "/wallet", element: <WalletPage /> },
             { path: "/assets", element: <AssetsPage /> },
             { path: "/prompts", element: <PromptsPage /> },
             { path: "/canvas", element: <CanvasPage /> },

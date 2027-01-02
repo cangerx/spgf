@@ -22,6 +22,8 @@ export function setPlatformToken(token: string) {
     else localStorage.removeItem(TOKEN_KEY);
 }
 
+export class PlatformLoginRequired extends Error {}
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const token = getPlatformToken();
     const response = await fetch(`${PLATFORM_API}${path}`, {
@@ -29,6 +31,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
         headers: { ...(init?.headers || {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
     const data = await response.json().catch(() => null);
+    if (response.status === 401) throw new PlatformLoginRequired(data?.message || "请重新登录");
     const failed = !response.ok || (data && typeof data.code === "number" && data.code !== 0);
     if (failed) throw new Error(data?.message || `请求失败（${response.status}）`);
     return (data && data.data !== undefined && (init?.headers as any)?.Accept !== "raw" ? data.data : data) as T;
@@ -106,4 +109,42 @@ export async function syncPlatformChannel() {
     } catch (error) {
         console.warn("[platform] sync failed", error);
     }
+}
+
+export type WalletEntry = {
+    id: string;
+    kind: string;
+    amount: string;
+    balanceAfter: string;
+    createdAt: string;
+    task: { id: string; modelKey: string; charged: string | null; billingState: string } | null;
+};
+export type RechargePlan = { id: string; name: string; amount: string; bonus: string };
+export type Wallet = { balance: string; plans: RechargePlan[]; total: number; rows: WalletEntry[] };
+export type PaymentType = "alipay" | "wxpay";
+export type PaymentOrder = { id: string; planName: string; amount: string; bonus: string; type: PaymentType; status: string; createdAt: string };
+type PaymentSubmit = { action: string; method: "POST"; params: Record<string, string> };
+
+export function loadWallet(current: number, signal: AbortSignal) {
+    return api<Wallet>(`/v1/wallet?current=${current}`, { signal });
+}
+
+export function paymentConfig(signal: AbortSignal) {
+    return api<{ enabled: boolean; payTypes: PaymentType[] }>("/v1/payments/config", { signal });
+}
+
+export function paymentOrders(current: number, signal: AbortSignal) {
+    return api<{ total: number; rows: PaymentOrder[] }>(`/v1/payments/orders?current=${current}`, { signal });
+}
+
+export function paymentOrder(id: string, signal: AbortSignal) {
+    return api<PaymentOrder>(`/v1/payments/orders/${encodeURIComponent(id)}`, { signal });
+}
+
+export function createPayment(type: PaymentType, choice: { planId: string } | { amount: string }) {
+    return api<{ order: PaymentOrder; submit: PaymentSubmit }>("/v1/payments/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...choice, type }),
+    });
 }
