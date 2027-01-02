@@ -1,3 +1,4 @@
+import "./helpers/local-storage";
 import { useThemeStore } from "../src/stores/use-theme-store";
 import assert from "node:assert/strict";
 import { after, test, type TestContext } from "node:test";
@@ -25,6 +26,7 @@ import { pluginRegistry, workspaceBinding } from "../src/lib/plugins/registry";
 import React from "react";
 import { renderToString } from "react-dom/server";
 
+Object.defineProperty(globalThis, "__APP_VERSION__", { value: "1.0.0", configurable: true });
 initializeStorage(createMemoryStorage());
 const { CanvasSession } = await import("../src/lib/canvas/canvas-session");
 initializeWorkspaceConfig(createMemoryWorkspaceConfig());

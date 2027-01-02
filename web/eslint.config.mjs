@@ -1,3 +1,5 @@
+import { dirname, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import tseslint from "typescript-eslint";
 
 // 注册入口只拼装从约定目录导入的贡献。业务实现放在贡献文件或 setup.ts 内。
@@ -64,14 +66,37 @@ const pluginEntry = {
     },
 };
 
+const sharedRoot = fileURLToPath(new URL("./packages/shared/src/", import.meta.url));
+const sharedImports = {
+    meta: { schema: [] },
+    create(context) {
+        function check(node) {
+            const path = node.source?.value;
+            if (!path?.startsWith(".")) return;
+            const target = relative(sharedRoot, resolve(dirname(context.filename), path));
+            if (target === ".." || target.startsWith(".." + sep)) context.report({ node, message: "shared 相对导入不能跨出 src。" });
+        }
+        return { ImportDeclaration: check, ExportNamedDeclaration: check, ExportAllDeclaration: check };
+    },
+};
+
+const restrictedGlobals = ["window", "document", "navigator", "localStorage", "indexedDB", "fetch", "process", "Buffer", "globalThis", "global", "self"];
+
 export default [{
     files: ["packages/shared/src/**/*.ts"],
     languageOptions: { parser: tseslint.parser },
+    plugins: { canvas: { rules: { "shared-imports": sharedImports } } },
     rules: {
-        "no-restricted-imports": ["error", { patterns: [{ group: ["../..", "../../**"], message: "shared 相对导入不能跨出 src。" }, { regex: "^(?!\\.{1,2}/|zod$|semver$)", message: "shared 只能依赖内部纯数据模块、Zod 和 SemVer。" }] }],
-        "no-restricted-globals": ["error", "window", "document", "navigator", "localStorage", "indexedDB", "fetch", "process", "Buffer", "crypto", "globalThis", "global", "self"],
+        "canvas/shared-imports": "error",
+        "no-restricted-imports": ["error", { patterns: [{ regex: "^(?!\\.{1,2}/|zod$|semver$|fflate$|fast-json-stable-stringify$)", message: "shared 只能依赖内部纯数据模块、Zod、SemVer、fflate 和稳定序列化库。" }] }],
+        "no-restricted-globals": ["error", ...restrictedGlobals],
         "no-restricted-syntax": ["error", { selector: "ImportExpression", message: "shared 不使用动态运行环境导入。" }, { selector: "CallExpression[callee.name='require']", message: "shared 不加载 CommonJS 运行环境模块。" }],
     },
+}, {
+    // 仅允许两处跨端摘要实现使用 Web Crypto。
+    files: ["packages/shared/src/**/*.ts"],
+    ignores: ["packages/shared/src/plugins.ts", "packages/shared/src/utils/sha256.ts"],
+    rules: { "no-restricted-globals": ["error", ...restrictedGlobals, "crypto"] },
 }, {
     files: ["plugins/*/src/**/*.{ts,tsx}"],
     languageOptions: { parser: tseslint.parser, parserOptions: { ecmaFeatures: { jsx: true } } },

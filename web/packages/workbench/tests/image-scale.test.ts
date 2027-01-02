@@ -1,3 +1,4 @@
+import "./helpers/local-storage";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { nodeMetadataSchema } from "@infinite-canvas/shared/canvas/schema/canvas";
