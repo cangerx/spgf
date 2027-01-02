@@ -6,23 +6,23 @@ import {
   InputNumber,
   Modal,
   Select,
-  Space,
+  Alert,
   Table,
   Tag,
 } from 'antd';
 import { useState } from 'react';
 import { API_BASE } from '@/services/ant-design-pro/api';
 
+import ImportPricing, { type TokenPrices } from './import-pricing';
+import styles from './import-models.css';
+
 const endpoint = `${API_BASE}/api/admin/models/upstream`;
 type Channel = { id: string; name: string; type: string; status: number };
-type Row = {
-  modelKey: string;
+type Row = TokenPrices & {
   displayName: string;
   description: string;
   type: string;
   priceType: string;
-  price?: number | null;
-  outputPrice?: number | null;
   exists: boolean;
   basePrice: string | null;
   snapshotDate: string | null;
@@ -58,10 +58,29 @@ export default function ImportModels({
   const [rows, setRows] = useState<Row[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [filter, setFilter] = useState('');
+  const [scope, setScope] = useState('all');
+  const chosen = rows.filter((r) => selected.includes(r.modelKey));
+  const texts = chosen.filter((r) => r.type === 'llm');
+  const incomplete = (r: Row) =>
+    r.price == null ||
+    (r.type === 'llm' &&
+      (r.outputPrice == null ||
+        (r.unitCost == null) !== (r.outputCost == null)));
+  const missing = chosen.filter(incomplete);
+  const visible = rows.filter(
+    (r) =>
+      (scope === 'all' ||
+        scope === r.type ||
+        (scope === 'selected' && selected.includes(r.modelKey))) &&
+      `${r.modelKey} ${r.displayName}`
+        .toLowerCase()
+        .includes(filter.trim().toLowerCase()),
+  );
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const reset = (id?: string) => {
     choose(id);
+    setScope('all');
     setRows([]);
     setSelected([]);
     setNotice('');
@@ -73,23 +92,70 @@ export default function ImportModels({
         row.modelKey === key ? { ...row, ...values } : row,
       ),
     );
+  function fields(row: Row, cost: boolean) {
+    const token = row.type === 'llm';
+    if (row.exists) return cost ? '—' : '保留原售价';
+    if (cost && !token) return '—';
+    const keys = cost
+      ? (['unitCost', 'outputCost'] as const)
+      : (['price', 'outputPrice'] as const);
+    const paired = cost && (row.unitCost != null || row.outputCost != null);
+    return (
+      <div className={styles.pricePair}>
+        {keys.slice(0, token ? 2 : 1).map((key, i) => {
+          const label =
+            (token ? (i ? '输出' : '输入') : '') + (cost ? '成本' : '售价');
+          return (
+            <InputNumber
+              key={key}
+              aria-label={`${row.modelKey} ${label}`}
+              prefix="¥"
+              controls={false}
+              style={{ width: '100%', minHeight: 30 }}
+              min={0}
+              max={999999.9999}
+              precision={4}
+              disabled={busy}
+              value={row[key]}
+              status={
+                selected.includes(row.modelKey) &&
+                row[key] == null &&
+                (!cost || paired)
+                  ? 'warning'
+                  : undefined
+              }
+              placeholder={cost ? '选填' : label}
+              onChange={(value) => patch(row.modelKey, { [key]: value })}
+            />
+          );
+        })}
+      </div>
+    );
+  }
   const submit = async (importing: boolean) => {
-    const items = rows
-      .filter((r) => selected.includes(r.modelKey))
-      .map(({ modelKey, type, priceType, price, outputPrice }) => ({
+    const items = chosen.map(
+      ({
         modelKey,
         type,
         priceType,
         price,
-        ...(type === 'llm' && { outputPrice }),
-      }));
-    if (
-      importing &&
-      items.some(
-        (i) => i.price == null || (i.type === 'llm' && i.outputPrice == null),
-      )
-    ) {
-      message.warning('请填写所有已选模型的售价');
+        outputPrice,
+        unitCost,
+        outputCost,
+      }) => ({
+        modelKey,
+        type,
+        priceType,
+        price,
+        ...(type === 'llm' && { outputPrice, unitCost, outputCost }),
+      }),
+    );
+    if (importing && missing.length) {
+      message.warning(
+        `请补全 ${missing[0].modelKey} 的售价，文本成本需成对填写或都留空`,
+      );
+      setScope('selected');
+      setFilter(missing[0].modelKey);
       return;
     }
     setBusy(true);
@@ -111,6 +177,7 @@ export default function ImportModels({
           data: { channelId },
           skipErrorHandler: true,
         });
+        setScope('all');
         setRows(data.rows);
         setSelected([]);
         setFilter('');
@@ -137,7 +204,13 @@ export default function ImportModels({
       <Modal
         open={open}
         title="从 New API 导入模型"
-        width="min(1120px, 96vw)"
+        width="min(1180px, 96vw)"
+        centered
+        destroyOnHidden
+        cancelText="取消"
+        styles={{
+          body: { maxHeight: 'calc(100dvh - 155px)', overflowY: 'auto' },
+        }}
         onCancel={() => setOpen(false)}
         closable={!busy}
         keyboard={!busy}
@@ -149,7 +222,7 @@ export default function ImportModels({
         }}
         cancelButtonProps={{ disabled: busy }}
       >
-        <Space wrap>
+        <div className={styles.toolbar}>
           <Select
             aria-label="上游渠道"
             style={{ width: 230 }}
@@ -168,31 +241,69 @@ export default function ImportModels({
           </Button>
           <Input
             allowClear
+            style={{ width: 210 }}
             placeholder="搜索模型名称或 ID"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
-        </Space>
-        <p>
-          上游基础价仅供参考，未计入分组倍率。请核对模型类型和计费方式，填写人民币售价。每次最多导入
-          100 个，新模型默认下架。
-        </p>
+          <Select
+            aria-label="筛选范围"
+            style={{ width: 150 }}
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: 'all', label: `全部模型（${rows.length}）` },
+              { value: 'selected', label: `已选（${chosen.length}）` },
+              ...types,
+            ]}
+          />
+        </div>
         {notice && (
-          <p role="status">
-            {notice}
-            。带日期的价格和介绍来自历史快照，其他缺失资料可在导入后补充。
-          </p>
+          <Alert
+            showIcon
+            type="warning"
+            title={`${notice}。带日期的报价为历史快照，未提供实时报价的模型请手动定价。`}
+          />
         )}
+        {rows.some((r) => r.type === 'llm' && !r.exists) && (
+          <ImportPricing
+            key={channelId}
+            selected={texts}
+            busy={busy}
+            apply={(changes) =>
+              setRows((previous) =>
+                previous.map((row) =>
+                  changes.has(row.modelKey)
+                    ? { ...row, ...changes.get(row.modelKey) }
+                    : row,
+                ),
+              )
+            }
+          />
+        )}
+        <div className={styles.summary}>
+          <span>
+            文本按百万 Token
+            计价，输入和输出分别填写。成本可同时留空。新模型默认下架。
+          </span>
+          <span>
+            已选 {chosen.length} / 100　
+            {missing.length > 0 && (
+              <Tag color="orange">待补全 {missing.length}</Tag>
+            )}
+          </span>
+        </div>
         <Table<Row>
           loading={busy}
           rowKey="modelKey"
           size="small"
-          scroll={{ x: 960, y: 430 }}
-          dataSource={rows.filter((r) =>
-            `${r.modelKey} ${r.displayName}`
-              .toLowerCase()
-              .includes(filter.trim().toLowerCase()),
-          )}
+          scroll={{ x: 990, y: 'clamp(210px, 100dvh - 474px, 430px)' }}
+          dataSource={visible}
+          locale={{
+            emptyText: rows.length
+              ? '没有匹配的模型'
+              : '选择上游渠道后点击「拉取模型」',
+          }}
           pagination={{ defaultPageSize: 10, showSizeChanger: true }}
           rowSelection={{
             selectedRowKeys: selected,
@@ -203,29 +314,15 @@ export default function ImportModels({
           columns={[
             {
               title: '上游模型及介绍',
-              width: 360,
+              width: 288,
               render: (_, r) => (
-                <div style={{ overflowWrap: 'anywhere' }}>
+                <div className={styles.model}>
                   <strong>{r.displayName}</strong>{' '}
                   {r.exists && <Tag>已存在</Tag>}
                   {r.displayName !== r.modelKey && <div>{r.modelKey}</div>}
-                  <div style={{ fontSize: 12 }}>
+                  <div className={styles.description} title={r.description}>
                     {r.description || '暂无介绍'}
                   </div>
-                </div>
-              ),
-            },
-            {
-              title: '上游基础价',
-              width: 185,
-              render: (_, r) => (
-                <div>
-                  {r.basePrice || '未提供'}
-                  {r.snapshotDate && (
-                    <div>
-                      <Tag>{r.snapshotDate} 快照</Tag>
-                    </div>
-                  )}
                 </div>
               ),
             },
@@ -243,6 +340,8 @@ export default function ImportModels({
                       type,
                       priceType: type === 'llm' ? 'per_token' : 'per_run',
                       outputPrice: null,
+                      unitCost: null,
+                      outputCost: null,
                       price: null,
                     })
                   }
@@ -251,58 +350,73 @@ export default function ImportModels({
             },
             {
               title: '计费方式',
-              width: 115,
-              render: (_, r) => (
-                <Select
-                  aria-label={`${r.modelKey} 计费方式`}
-                  value={r.priceType}
-                  disabled={r.exists || busy}
-                  options={units(r.type)}
-                  onChange={(priceType) =>
-                    patch(r.modelKey, { priceType, price: null })
-                  }
-                />
-              ),
+              width: 120,
+              render: (_, r) =>
+                r.type === 'llm' ? (
+                  <Tag color="blue">按 Token</Tag>
+                ) : (
+                  <Select
+                    aria-label={`${r.modelKey} 计费方式`}
+                    value={r.priceType}
+                    disabled={r.exists || busy}
+                    options={units(r.type)}
+                    onChange={(priceType) =>
+                      patch(r.modelKey, { priceType, price: null })
+                    }
+                  />
+                ),
+            },
+            {
+              title: '上游基础价（美元）',
+              width: 176,
+              render: (_, r) =>
+                r.type === 'llm' ? (
+                  <div className={styles.pricePair}>
+                    {r.tokenUsd ? (
+                      <>
+                        <div>
+                          <small>输入</small>${r.tokenUsd.input}
+                        </div>
+                        <div>
+                          <small>输出</small>
+                          {r.tokenUsd.output == null
+                            ? '未提供'
+                            : `$${r.tokenUsd.output}`}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        {r.basePrice && <small>{r.basePrice}</small>}
+                        {r.snapshotDate && <Tag>{r.snapshotDate} 快照</Tag>}
+                        <div>
+                          <small>输入</small>—
+                        </div>
+                        <div>
+                          <small>输出</small>—
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    {r.basePrice || '未提供'}
+                    {r.snapshotDate && (
+                      <div>
+                        <Tag>{r.snapshotDate} 快照</Tag>
+                      </div>
+                    )}
+                  </div>
+                ),
+            },
+            {
+              title: '渠道成本（元）',
+              width: 152,
+              render: (_, row) => fields(row, true),
             },
             {
               title: '平台售价（元）',
-              width: 160,
-              render: (_, r) =>
-                r.exists ? (
-                  '保留原售价'
-                ) : r.type === 'llm' ? (
-                  <div>
-                    <small>元 / 百万 Token</small>
-                    {(['price', 'outputPrice'] as const).map((field) => (
-                      <InputNumber
-                        key={field}
-                        aria-label={`${r.modelKey} ${field === 'price' ? '输入' : '输出'}售价`}
-                        prefix={field === 'price' ? '输入' : '输出'}
-                        style={{ width: '100%', marginTop: 4 }}
-                        min={0}
-                        max={999999.9999}
-                        precision={4}
-                        disabled={busy}
-                        value={r[field]}
-                        onChange={(value) =>
-                          patch(r.modelKey, { [field]: value })
-                        }
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <InputNumber
-                    aria-label={`${r.modelKey} 售价`}
-                    style={{ width: '100%' }}
-                    min={0}
-                    max={999999.9999}
-                    precision={4}
-                    disabled={busy}
-                    value={r.price}
-                    placeholder="输入售价"
-                    onChange={(price) => patch(r.modelKey, { price })}
-                  />
-                ),
+              width: 152,
+              render: (_, row) => fields(row, false),
             },
           ]}
         />

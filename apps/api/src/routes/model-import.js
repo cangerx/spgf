@@ -1,11 +1,15 @@
 import { modelCatalog } from '../lib/model-catalog.js';
-
 import { validRate } from '../lib/token-pricing.js';
 
 const rules = {
   video: ['per_run', 'per_second'], image: ['per_run', 'per_image'],
   llm: ['per_token'], audio: ['per_run'],
 };
+
+function validCosts(item) {
+  if (item.unitCost == null && item.outputCost == null) return true;
+  return item.type === 'llm' && validRate(item.unitCost) && validRate(item.outputCost);
+}
 
 export default function registerModelImport(app, prisma) {
   // /api/admin/models 已统一校验超级管理员或运营权限。
@@ -16,9 +20,9 @@ export default function registerModelImport(app, prisma) {
     if (items !== undefined && (!Array.isArray(items) || !items.length || items.length > 100 ||
         items.some(i => !i || typeof i.modelKey !== 'string' || !Object.hasOwn(rules, i.type) ||
           !rules[i.type].includes(i.priceType) || typeof i.price !== 'number' ||
-          !validRate(i.price) || (i.type === 'llm' && !validRate(i.outputPrice))) ||
+          !validRate(i.price) || !validCosts(i) || (i.type === 'llm' && !validRate(i.outputPrice))) ||
         new Set(items.map(i => i.modelKey)).size !== items.length))
-      return fail('请选择 1 至 100 个不同模型，并填写有效的计价方式和人民币售价');
+      return fail('请选择 1 至 100 个不同模型，并核对售价和成本。文本成本需同时填写输入和输出，或都留空');
     const channel = await prisma.channel.findFirst({
       where: { id: BigInt(channelId), status: 1, type: 'newapi' },
     });
@@ -39,19 +43,24 @@ export default function registerModelImport(app, prisma) {
         const [active] = await tx.$queryRaw`SELECT id FROM channels WHERE id=${channel.id}
           AND status=1 AND type='newapi' AND "baseUrl"=${channel.baseUrl} FOR SHARE`;
         if (!active) throw Object.assign(Error(), { code: 'CHANNEL_CHANGED' });
-        for (const { modelKey, type, priceType, price, outputPrice } of items) {
+        for (const { modelKey, type, priceType, price, outputPrice, unitCost, outputCost } of items) {
           const { displayName, description, tags } = rows.get(modelKey);
           await tx.model.create({ data: {
             modelKey, displayName, description, tags, type, priceType, price,
             ...(type === 'llm' && { outputPrice }),
             status: 0, billReferenceVideo: false,
-            channels: { create: { channelId: channel.id, protocolScript: type === 'llm' ? 'openai-chat' : 'openai-video-json' } },
+            channels: { create: {
+              channelId: channel.id,
+              protocolScript: type === 'llm' ? 'openai-chat' : 'openai-video-json',
+              ...(type === 'llm' && { unitCost, outputCost }),
+            } },
           } });
         }
         await tx.auditLog.create({ data: {
           adminId: BigInt(req.admin.sub), ip: req.ip, action: 'model.import',
           targetType: 'channel', targetId: channelId,
-          detail: { models: items.map(({ modelKey, price, priceType, outputPrice }) => ({ modelKey, price, priceType, outputPrice })) },
+          detail: { models: items.map(({ modelKey, price, priceType, outputPrice, unitCost, outputCost }) =>
+            ({ modelKey, price, priceType, outputPrice, unitCost, outputCost })) },
         } });
       });
     } catch (e) {

@@ -10,13 +10,14 @@ export async function testCatalog({ db, call, login }) {
   }
   await login('operator');
   let restricted = false;
+  let tokenRate = { quota_type: 0, model_ratio: 1.5, completion_ratio: 2 };
   const mock = createServer((req, res) => {
     if (req.url === '/api/pricing') {
       assert(!req.headers.authorization);
       if (restricted) return res.writeHead(401).end();
       return res.end(JSON.stringify({ data: [
         { model_name: 'test-video', description: '样例', tags: '视频,创作', quota_type: 1, model_price: 0.25 },
-        { model_name: 'test-text', quota_type: 0, model_ratio: 1.5, completion_ratio: 2 },
+        { model_name: 'test-text', ...tokenRate },
         { model_name: 'unavailable' },
       ] }));
     }
@@ -34,17 +35,35 @@ export async function testCatalog({ db, call, login }) {
     assert.equal(preview.rows[0].description, '样例');
     assert.equal(preview.rows[0].basePrice, '$0.25 / 次');
     assert.match(preview.rows[1].basePrice, /输入 \$3，输出 \$6/);
+    assert.deepEqual(preview.rows[1].tokenUsd, { input: 3, output: 6 });
+    assert.equal(preview.rows[0].tokenUsd, null);
+    tokenRate = { quota_type: '0', model_ratio: '0.3' };
+    const quote = async () => (await call(path, { channelId })).rows[1].tokenUsd;
+    assert.deepEqual(await quote(), { input: 0.6, output: null });
+    tokenRate.completion_ratio = '0';
+    assert.deepEqual(await quote(), { input: 0.6, output: 0 });
+    tokenRate.billing_mode = 'tiered_expr';
+    assert.equal(await quote(), null);
+    tokenRate = { quota_type: 0, model_ratio: 1.5, completion_ratio: 2 };
     assert(!JSON.stringify(preview).includes('sk-demo'));
     const items = preview.rows.map(({ modelKey, type, priceType }) => ({ modelKey, type, priceType, price: 2.25 }));
     assert.equal(items[1].priceType, 'per_token');
     await call(path, { channelId, items }, 400);
     items[1].outputPrice = 5;
+    items[1].unitCost = 0;
+    await call(path, { channelId, items }, 400);
+    items[1].outputCost = -0.1;
+    await call(path, { channelId, items }, 400);
+    items[1].outputCost = 1.2345;
     await call(path, { channelId, items: [{ ...items[0], price: -1 }] }, 400);
     await call(path, { channelId, items: [...items, { ...items[0], modelKey: 'unavailable' }] }, 409);
     assert.equal(await db.model.count({ where: { modelKey: 'test-video' } }), 0);
     assert.equal((await call(path, { channelId, items })).count, 2);
     await call(path, { channelId, items }, 409);
-    const text = await db.model.findUniqueOrThrow({ where: { modelKey: 'test-text' } });
+    const text = await db.model.findUniqueOrThrow({ where: { modelKey: 'test-text' }, include: { channels: true } });
+    assert.equal(String(text.channels[0].unitCost), '0');
+    assert.equal(String(text.channels[0].outputCost), '1.2345');
+    assert.equal(text.channels[0].protocolScript, 'openai-chat');
     assert.equal(String(text.outputPrice), '5');
     const saved = await db.model.findUniqueOrThrow({ where: { modelKey: 'test-video' }, include: { channels: true } });
     assert.equal(saved.status, 0);

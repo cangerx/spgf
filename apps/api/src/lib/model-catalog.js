@@ -1,21 +1,29 @@
 import { upstreamBase, upstreamHeaders } from './gateway.js';
 
 const text = (value, max = 2000) => typeof value === 'string' ? value.trim().slice(0, max) : '';
-const amount = value => Number.isFinite(value) && value >= 0;
+function amount(value) {
+  if (typeof value === 'string' && /^\d+(\.\d+)?$/.test(value)) value = Number(value);
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
 
+// Standard New API ratios are USD per 500k input tokens. Never infer missing output rates.
 function basePrice(item) {
-  if (!item || item.price_unavailable) return null;
+  if (!item || item.price_unavailable) return {};
   if (item.billing_expr || item.billing_plugin_variants?.length || item.billing_mode === 'tiered_expr')
-    return '动态计价，请查看上游';
-  if (item.quota_type === 1 && amount(item.model_price))
-    return `$${item.model_price} / 次`;
-  if (item.quota_type === 0 && amount(item.model_ratio)) {
-    const input = item.model_ratio * 2;
-    const output = amount(item.completion_ratio)
-      ? `，输出 $${Number((input * item.completion_ratio).toFixed(8))}` : '';
-    return `每百万 Token 输入 $${input}${output}`;
-  }
-  return null;
+    return { basePrice: '动态计价，请查看上游' };
+  const quota = amount(item.quota_type);
+  const fixed = amount(item.model_price);
+  if (quota === 1 && fixed != null) return { basePrice: `$${fixed} / 次` };
+  const ratio = amount(item.model_ratio);
+  if (quota !== 0 || ratio == null) return {};
+  const completion = amount(item.completion_ratio);
+  const input = ratio * 2;
+  const output = completion == null ? null : Number((input * completion).toPrecision(15));
+  if (!Number.isFinite(input) || (output != null && !Number.isFinite(output))) return {};
+  return {
+    tokenUsd: { input, output },
+    basePrice: `每百万 Token 输入 $${input}${output == null ? '' : `，输出 $${output}`}`,
+  };
 }
 
 async function pricing(base) {
@@ -78,12 +86,14 @@ export async function modelCatalog(db, channel) {
       : /image|dall-e|flux|midjourney/i.test(hint) ? 'image'
       : /audio|tts|whisper/i.test(hint) ? 'audio' : 'llm');
     const tags = p?.tags ?? item.tags;
+    const pricingInfo = basePrice(p);
     return {
       modelKey, displayName: text(item.display_name, 255) || modelKey,
       description: text(p?.description) || text(item.description) || old?.description || '',
       tags: (Array.isArray(tags) ? tags : text(tags).split(/[,，]/)).map(t => text(t, 50)).filter(Boolean).slice(0, 20),
       type, priceType: type === 'llm' ? 'per_token' : old?.priceType ?? 'per_run',
-      basePrice: basePrice(p) ?? old?.basePrice ?? null,
+      basePrice: pricingInfo.basePrice ?? old?.basePrice ?? null,
+      tokenUsd: pricingInfo.tokenUsd ?? null,
       snapshotDate: old ? snapshot.date : null,
       exists: known.has(modelKey),
     };
