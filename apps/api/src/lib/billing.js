@@ -80,11 +80,12 @@ export async function reserve(db, req, model, channel, kind) {
     check(meta.count <= 100, '图片数量超限');
   }
   let units = model.priceType === 'per_run' ? 1 : meta.seconds ?? meta.count;
-  let breakdown;
+  let breakdown, referenceUnits;
+  const binding = model.channels.find((c) => c.channelId === channel.id);
   if (
     kind === 'video' &&
     model.priceType === 'per_second' &&
-    model.billReferenceVideo
+    (model.billReferenceVideo || binding?.referenceCost != null)
   ) {
     const { videoSeconds } = await import('./reference-video.js');
     const clips = await videoSeconds(db, req).catch(() => {
@@ -95,8 +96,9 @@ export async function reserve(db, req, model, channel, kind) {
       );
     });
     const seconds = clips.reduce((sum, value) => sum.plus(value), new D(0));
-    if (clips.length) {
-      units = seconds.plus(meta.seconds).toString();
+    if (clips.length) referenceUnits = seconds.plus(meta.seconds).toString();
+    if (clips.length && model.billReferenceVideo) {
+      units = referenceUnits;
       breakdown = {
         generatedSeconds: meta.seconds,
         referenceSeconds: seconds.toString(),
@@ -131,8 +133,15 @@ export async function reserve(db, req, model, channel, kind) {
           taskId: old.id,
         });
     }
+    const referenceRate =
+      referenceUnits != null && binding?.referenceCost != null;
+    const costRate = referenceRate ? binding.referenceCost : binding?.unitCost;
     const quote = {
       ...breakdown,
+      channelName: channel.name,
+      costRate: costRate?.toString() ?? null,
+      costSource: referenceRate ? 'reference_video' : 'standard',
+      costUnits: referenceRate ? referenceUnits : units,
       price: (breakdown
         ? model.referenceVideoPrice ?? model.price
         : model.price
@@ -240,6 +249,15 @@ export async function finish(db, id, state, patch = {}, reviewer) {
         ...patch,
         billingState: state,
         charged,
+        settledAt: new Date(),
+        estimatedCost:
+          ok && quote.costRate != null
+            ? new D(quote.costRate)
+                .times(
+                  quote.priceType === 'per_image' ? units : quote.costUnits
+                )
+                .toDecimalPlaces(4, D.ROUND_HALF_UP)
+            : null,
       },
     });
   });

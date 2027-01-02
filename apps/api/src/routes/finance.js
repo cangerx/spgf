@@ -105,6 +105,10 @@ export default function finance(app, { prisma, auth, requireRole }) {
     requireRole('superadmin', 'finance'),
     router
   );
+  router.get('/report', async (req, res) => {
+    const { financeReport } = await import('../lib/finance-report.js');
+    reply(res, await financeReport(prisma, req.query));
+  });
   router.get('/:view', async (req, res) => {
     const {
       current = '1',
@@ -177,13 +181,23 @@ export default function finance(app, { prisma, auth, requireRole }) {
             quote: true,
             reserved: true,
             charged: true,
+            estimatedCost: true,
+            settledAt: true,
+            channelId: true,
             createdAt: true,
             upstreamId: true,
             error: true,
           },
         }),
       ]);
-      return reply(res, { total, rows });
+      return reply(res, {
+        total,
+        rows: rows.map((r) => ({
+          ...r,
+          gross:
+            r.estimatedCost == null ? null : r.charged.minus(r.estimatedCost),
+        })),
+      });
     }
     check(['orders', 'ledger'].includes(req.params.view), '列表不存在', 404);
     const where = {

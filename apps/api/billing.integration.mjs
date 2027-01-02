@@ -41,7 +41,14 @@ export async function testBilling({ db, call, env, password, passwordHash }) {
           displayName: type,
           price,
           priceType,
-          channels: { create: { channelId: channel.id } },
+          channels: {
+            create: {
+              channelId: channel.id,
+              unitCost:
+                type === 'video' ? '0.05' : type === 'image' ? '0.03' : null,
+              referenceCost: type === 'video' ? '0.08' : null,
+            },
+          },
         },
       });
     const user = await db.user.create({
@@ -207,6 +214,7 @@ export async function testBilling({ db, call, env, password, passwordHash }) {
     const pricedId = (await priced.json()).id;
     assert.equal(await balance(), '0.28');
     await db.model.update({ where, data: { referenceVideoPrice: 0 } });
+    await db.modelChannel.updateMany({ data: { referenceCost: '0.5' } });
     await request('videos/' + pricedId);
     const charged = (await call('finance/usage?taskId=' + pricedId)).rows[0];
     assert.equal(charged.quote.priceSource, 'reference_video');
@@ -217,6 +225,34 @@ export async function testBilling({ db, call, env, password, passwordHash }) {
     await credit('dual-d');
     assert.equal((await video()).status, 200);
     assert.equal(await balance(), '0.3');
+    assert.equal(charged.estimatedCost, '1.2');
+    assert.equal(charged.gross, '0.3');
+    for (const group of ['day', 'user', 'channel', 'model']) {
+      const report = await call('finance/report?group=' + group);
+      assert(report.total > 0);
+      assert(report.rows.every((r) => r.issues === 0));
+      assert.equal(
+        report.rows.reduce((n, r) => n + r.missing, 0),
+        1
+      );
+      if (group === 'model')
+        assert.equal(
+          report.rows.find((r) => r.bucket === 'image').cost,
+          '0.03'
+        );
+    }
+    assert.equal((await call('finance/report?group=issues')).total, 0);
+    await db.walletEntry.updateMany({
+      where: { taskId: pricedId, kind: 'settle' },
+      data: { amount: '0.01' },
+    });
+    assert.equal(
+      (await call('finance/report?group=issues')).rows[0].bucket,
+      pricedId
+    );
+    console.log(
+      'PASS cost snapshot, gross, 4 reports, missing costs and ledger mismatch'
+    );
     console.log(
       'PASS distinct rates, zero override, insufficient funds, frozen price, standard without video'
     );

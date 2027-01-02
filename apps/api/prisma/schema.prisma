@@ -120,6 +120,8 @@ model ModelChannel {
   modelId        BigInt
   channelId      BigInt
   priority       Int      @default(1) // 1 主渠道，2+ 备用
+  unitCost Decimal? @db.Decimal(10,4)
+  referenceCost Decimal? @db.Decimal(10,4)
   protocolScript String   @default("openai-video") // 协议脚本名
   enabled        Boolean  @default(true)
 
@@ -218,6 +220,9 @@ model GenerationTask {
   billingState String? // held | settled | released | review; null = legacy
   reserved Decimal? @db.Decimal(18,4)
   charged Decimal? @db.Decimal(18,4)
+  estimatedCost Decimal? @db.Decimal(18,4)
+  settledAt DateTime?
+  @@index([settledAt])
   quote Json?
   entries WalletEntry[]
   @@unique([userId, requestKey])

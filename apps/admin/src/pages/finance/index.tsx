@@ -8,6 +8,7 @@ import {
   type ProColumns,
 } from '@ant-design/pro-components';
 import { App, Button, Tabs, Tag } from 'antd';
+import FinanceReport from './report';
 import { useRef, useState } from 'react';
 import { request } from '@umijs/max';
 import { API_BASE } from '@/services/ant-design-pro/api';
@@ -70,14 +71,20 @@ export default function Finance() {
             },
           },
           {
-            title: '视频计费时长', search: false,
-            render: (_, {quote:q}:any) => q.referenceSeconds != null ? `生成 ${q.generatedSeconds} 秒 + 参考 ${q.referenceSeconds} 秒 = ${q.units} 秒` : '—',
+            title: '视频计费时长',
+            search: false,
+            render: (_, { quote: q }: any) =>
+              q.referenceSeconds != null
+                ? `生成 ${q.generatedSeconds} 秒 + 参考 ${q.referenceSeconds} 秒 = ${q.units} 秒`
+                : '—',
           },
           {
             title: '单价 × 用量 × 折扣',
             search: false,
             render: (_, r: any) =>
-              `${r.quote.priceSource === 'reference_video' ? '参考价 ' : ''}${money(r.quote.price)} × ${r.quote.units}${
+              `${
+                r.quote.priceSource === 'reference_video' ? '参考价 ' : ''
+              }${money(r.quote.price)} × ${r.quote.units}${
                 (
                   {
                     per_run: '次',
@@ -96,6 +103,23 @@ export default function Finance() {
           {
             title: '实扣',
             dataIndex: 'charged',
+            search: false,
+            renderText: (v) => (v == null ? '—' : money(v)),
+          },
+          {
+            title: '渠道',
+            search: false,
+            render: (_, r: any) => r.quote.channelName ?? r.channelId ?? '—',
+          },
+          {
+            title: '预估成本',
+            dataIndex: 'estimatedCost',
+            search: false,
+            renderText: (v) => (v == null ? '—' : money(v)),
+          },
+          {
+            title: '预估毛利',
+            dataIndex: 'gross',
             search: false,
             renderText: (v) => (v == null ? '—' : money(v)),
           },
@@ -300,22 +324,27 @@ export default function Finance() {
           { key: 'orders', label: '充值订单' },
           { key: 'ledger', label: '账户流水' },
           { key: 'usage', label: '消费明细' },
+          { key: 'report', label: '经营与对账' },
         ]}
       />
-      <ProTable<RecordRow>
-        key={view}
-        rowKey="id"
-        actionRef={action}
-        columns={columns}
-        size="middle"
-        scroll={{ x: 'max-content' }}
-        search={{ filterType: 'light' }}
-        pagination={{ defaultPageSize: 20 }}
-        request={async (params) => {
-          const { data } = await request(`${base}/${view}`, { params });
-          return { data: data.rows, total: data.total, success: true };
-        }}
-      />
+      {view === 'report' ? (
+        <FinanceReport />
+      ) : (
+        <ProTable<RecordRow>
+          key={view}
+          rowKey="id"
+          actionRef={action}
+          columns={columns}
+          size="middle"
+          scroll={{ x: 'max-content' }}
+          search={{ filterType: 'light' }}
+          pagination={{ defaultPageSize: 20 }}
+          request={async (params) => {
+            const { data } = await request(`${base}/${view}`, { params });
+            return { data: data.rows, total: data.total, success: true };
+          }}
+        />
+      )}
       {review && (
         <ModalForm
           open

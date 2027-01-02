@@ -25,6 +25,8 @@ const fmt = (m) => ({
     channelName: mc.channel?.name,
     channelType: mc.channel?.type,
     channelStatus: mc.channel?.status,
+    unitCost: mc.unitCost == null ? null : Number(mc.unitCost),
+    referenceCost: mc.referenceCost == null ? null : Number(mc.referenceCost),
     priority: mc.priority,
     protocolScript: mc.protocolScript,
     enabled: mc.enabled,
@@ -35,6 +37,8 @@ const parseBindings = (channels) =>
   Array.isArray(channels)
     ? channels.map((c, i) => ({
         channelId: BigInt(c.channelId),
+        unitCost: c.unitCost ?? null,
+        referenceCost: c.referenceCost ?? null,
         priority: Number(c.priority ?? i + 1),
         protocolScript: c.protocolScript || 'openai-video',
         enabled: c.enabled !== false,
@@ -91,6 +95,9 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
 
   app.post('/api/admin/models', auth, requireRole('superadmin', 'operator'), async (req, res) => {
     const body = req.body || {};
+    if (body.channels != null && (!Array.isArray(body.channels) || body.channels.some(c => !c || [c.unitCost,c.referenceCost].some(v => v != null && (!['string','number'].includes(typeof v) || !/^\d{1,6}(\.\d{1,4})?$/.test(String(v))))))) {
+      return res.status(400).json({code:'BAD_REQUEST',message:'渠道成本须为非负数，最多 4 位小数'});
+    }
     const rate = body.referenceVideoPrice;
     if (rate != null && (!['string', 'number'].includes(typeof rate) || !/^\d{1,6}(\.\d{1,4})?$/.test(String(rate)))) {
       return res.status(400).json({ code: 'BAD_REQUEST', message: '参考视频单价须为非负数，最多 4 位小数' });
@@ -109,6 +116,9 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
   app.put('/api/admin/models/:id', auth, requireRole('superadmin', 'operator'), async (req, res) => {
     const id = BigInt(req.params.id);
     const body = req.body || {};
+    if (body.channels != null && (!Array.isArray(body.channels) || body.channels.some(c => !c || [c.unitCost,c.referenceCost].some(v => v != null && (!['string','number'].includes(typeof v) || !/^\d{1,6}(\.\d{1,4})?$/.test(String(v))))))) {
+      return res.status(400).json({code:'BAD_REQUEST',message:'渠道成本须为非负数，最多 4 位小数'});
+    }
     const rate = body.referenceVideoPrice;
     if (rate != null && (!['string', 'number'].includes(typeof rate) || !/^\d{1,6}(\.\d{1,4})?$/.test(String(rate)))) {
       return res.status(400).json({ code: 'BAD_REQUEST', message: '参考视频单价须为非负数，最多 4 位小数' });

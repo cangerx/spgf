@@ -106,6 +106,8 @@ export default function ModelPage() {
       ...toFormParams(r.params),
       channels: (r.channels || []).map((c: any) => ({
         channelId: c.channelId,
+        unitCost: c.unitCost,
+        referenceCost: c.referenceCost,
         priority: c.priority,
         protocolScript: c.protocolScript,
         enabled: c.enabled,
@@ -320,6 +322,8 @@ export default function ModelPage() {
             params: fromFormParams({ durations, resolutions, ratios }),
             channels: (rest.channels || []).map((c: any, i: number) => ({
               channelId: c.channelId,
+              unitCost: c.unitCost ?? null,
+              referenceCost: c.referenceCost ?? null,
               priority: Number(c.priority ?? i + 1),
               protocolScript: c.protocolScript,
               enabled: c.enabled !== false,
@@ -424,6 +428,10 @@ export default function ModelPage() {
           />
           <ProFormDigit name="priority" label="优先级（1 为主渠道）" min={1} />
           <ProFormSelect name="protocolScript" label="协议" options={PROTOCOLS} />
+          <Row gutter={12}>
+            <Col xs={24} sm={12}><ProFormDigit name="unitCost" label="渠道成本（¥/计费单位）" placeholder="留空表示未知" min={0} max={999999.9999} fieldProps={{ precision: 4 }} /></Col>
+            <Col xs={24} sm={12}><ProFormDigit name="referenceCost" label="参考视频成本（¥/秒）" placeholder="按秒视频，留空沿用普通成本" min={0} max={999999.9999} fieldProps={{ precision: 4 }} /></Col>
+          </Row>
           <ProFormSwitch name="enabled" label="启用" />
         </ProFormList>
       </ModalForm>
