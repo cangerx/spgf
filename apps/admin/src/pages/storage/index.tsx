@@ -50,8 +50,8 @@ const fmtSize = (n?: number) => {
 const fmtTime = (v?: string) => (v ? new Date(v).toLocaleString('zh-CN', { hour12: false }) : '-');
 
 export default function StoragePage() {
-  const actionRef = useRef<ActionType>();
-  const uploadRef = useRef<ActionType>();
+  const actionRef = useRef<ActionType | undefined>(undefined);
+  const uploadRef = useRef<ActionType | undefined>(undefined);
   const { message, modal } = App.useApp();
   const [form] = Form.useForm();
   const [open, setOpen] = useState(false);
@@ -408,6 +408,7 @@ export default function StoragePage() {
               actionRef.current?.reload();
               return true;
             }
+            return false;
           } catch (e: any) {
             message.error(e?.response?.data?.message || '保存失败');
             return false;

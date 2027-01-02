@@ -86,10 +86,8 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
       const taskId = extractTaskId(data);
       if (taskId) {
         const immediate = data.result?.url || data.video_url || data.url;
-        await prisma.generationTask.upsert({
-          where: { id: String(taskId) },
-          update: { status: immediate ? 'completed' : String(extractStatus(data) || 'submitted'), upstreamUrl: immediate || null },
-          create: {
+        await prisma.generationTask.create({
+          data: {
             id: String(taskId),
             userId: req.user.id,
             modelId: model.id,
@@ -111,7 +109,7 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
 
   // ---------- 视频任务查询 / 下载 ----------
   app.get('/v1/videos/:id', userAuth, async (req, res) => {
-    const task = await prisma.generationTask.findUnique({ where: { id: req.params.id } });
+    const task = await prisma.generationTask.findFirst({ where: { id: req.params.id, userId: req.user.id, kind: 'video' } });
     if (!task) return res.status(404).json({ code: 'TASK_NOT_FOUND', message: '任务不存在' });
     const channel = task.channelId ? await prisma.channel.findUnique({ where: { id: task.channelId } }) : null;
     if (!channel) return res.status(410).json({ code: 'CHANNEL_GONE', message: '任务对应渠道已删除' });
@@ -142,7 +140,7 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
   });
 
   app.get('/v1/videos/:id/content', userAuth, async (req, res) => {
-    const task = await prisma.generationTask.findUnique({ where: { id: req.params.id } });
+    const task = await prisma.generationTask.findFirst({ where: { id: req.params.id, userId: req.user.id, kind: 'video' } });
     if (!task) return res.status(404).json({ code: 'TASK_NOT_FOUND', message: '任务不存在' });
     const channel = task.channelId ? await prisma.channel.findUnique({ where: { id: task.channelId } }) : null;
     if (!channel) return res.status(410).json({ code: 'CHANNEL_GONE', message: '任务对应渠道已删除' });

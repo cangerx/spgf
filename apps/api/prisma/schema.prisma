@@ -29,6 +29,7 @@ model User {
 
   memberTier MemberTier? @relation(fields: [memberTierId], references: [id])
 
+  walletEntries WalletEntry[]
   @@map("users")
 }
 
@@ -213,4 +214,34 @@ model GenerationTask {
   @@index([userId, createdAt])
   @@index([status, updatedAt])
   @@map("generation_tasks")
+}
+
+// 线下充值订单以入账流水为准，冲正另记一笔，不覆盖原始凭证。
+model WalletEntry {
+  id String @id @default(uuid())
+  userId BigInt
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  kind String
+  receipt String? @unique
+  reversalOf String? @unique
+  original WalletEntry? @relation("Reversal", fields: [reversalOf], references: [id], onDelete: Restrict)
+  reversal WalletEntry? @relation("Reversal")
+  amount Decimal @db.Decimal(18, 4)
+  balanceAfter Decimal @db.Decimal(18, 4)
+  remark String
+  adminId BigInt
+  createdAt DateTime @default(now())
+  @@index([userId, createdAt])
+  @@map("wallet_entries")
+}
+
+model RechargePlan {
+  id BigInt @id @default(autoincrement())
+  name String @unique
+  amount Decimal @db.Decimal(10, 2)
+  bonus Decimal @default(0) @db.Decimal(10, 2)
+  enabled Boolean @default(false)
+  sort Int @default(0)
+  updatedAt DateTime @updatedAt
+  @@map("recharge_plans")
 }

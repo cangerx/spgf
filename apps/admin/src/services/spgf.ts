@@ -2,7 +2,8 @@
 import { request } from '@umijs/max';
 import { API_BASE } from './ant-design-pro/api';
 
-const opts = (extra: any = {}) => ({
+const opts = (extra: { method: string; params?: unknown; data?: unknown }) => ({
+  getResponse: false as const,
   baseURL: API_BASE,
   skipErrorHandler: true,
   ...extra,

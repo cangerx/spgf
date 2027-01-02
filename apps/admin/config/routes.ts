@@ -25,7 +25,13 @@ export default [
   },
   {
     path: '/',
-    redirect: '/model-center/model',
+    redirect: '/overview',
+  },
+  {
+    path: '/overview',
+    name: '运营概览',
+    icon: 'dashboard',
+    component: './operations',
   },
   // 旧地址兼容
   {
@@ -49,6 +55,12 @@ export default [
         icon: 'user',
         component: './users',
       },
+      {
+        path: '/user-center/tiers',
+        name: '会员等级',
+        component: './operations',
+        access: 'isSuper',
+      },
     ],
   },
   {
@@ -68,6 +80,31 @@ export default [
         icon: 'api',
         component: './channel',
       },
+      {
+        path: '/model-center/tasks',
+        name: '生成任务',
+        component: './operations',
+      },
+    ],
+  },
+  {
+    path: '/finance',
+    name: '财务管理',
+    icon: 'wallet',
+    access: 'canFinance',
+    routes: [
+      {
+        path: '/finance/wallet',
+        name: '账户与流水',
+        component: './finance',
+        access: 'canFinance',
+      },
+      {
+        path: '/finance/plans',
+        name: '充值套餐',
+        component: './operations',
+        access: 'canFinance',
+      },
     ],
   },
   {
@@ -86,6 +123,12 @@ export default [
         name: '对象存储',
         icon: 'cloud',
         component: './storage',
+      },
+      {
+        path: '/system/logs',
+        name: '操作日志',
+        component: './operations',
+        access: 'isSuper',
       },
     ],
   },

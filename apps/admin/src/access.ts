@@ -6,6 +6,8 @@ export default function access(
 ) {
   const { currentUser } = initialState ?? {};
   return {
+    isSuper: currentUser?.access === 'superadmin',
+    canFinance: ['superadmin', 'finance'].includes(currentUser?.access ?? ''),
     canAdmin: currentUser && currentUser.access === 'admin',
   };
 }

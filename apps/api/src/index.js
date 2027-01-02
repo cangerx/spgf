@@ -1,4 +1,6 @@
 import express from 'express';
+import registerFinance from './routes/finance.js';
+import registerOperations from './routes/operations.js';
 import cors from 'cors';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
@@ -21,11 +23,15 @@ const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 const PORT = Number(process.env.PORT || 8000);
 
 // ---------- 工具 ----------
-const auth = (req, res, next) => {
+const auth = async (req, res, next) => {
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   if (!token) return res.status(401).json({ code: 'AUTH_REQUIRED', message: '未登录' });
   try {
-    req.admin = jwt.verify(token, JWT_SECRET);
+    const claims = jwt.verify(token, JWT_SECRET);
+    if (claims.type !== 'admin') throw new Error('admin required');
+    const admin = await prisma.adminUser.findUnique({ where: { id: BigInt(claims.sub) } });
+    if (admin?.status !== 1) throw new Error('inactive admin');
+    req.admin = { ...claims, role: admin.role };
     next();
   } catch {
     return res.status(401).json({ code: 'AUTH_INVALID', message: '登录已过期' });
@@ -57,7 +63,7 @@ app.post('/api/admin/login', async (req, res) => {
     return res.status(401).json({ code: 'BAD_CREDENTIALS', message: '用户名或密码错误' });
   }
   await prisma.adminUser.update({ where: { id: admin.id }, data: { lastLoginAt: new Date() } });
-  const token = jwt.sign({ sub: admin.id.toString(), username: admin.username, role: admin.role }, JWT_SECRET, { expiresIn: '12h' });
+  const token = jwt.sign({ type: 'admin', sub: admin.id.toString(), username: admin.username, role: admin.role }, JWT_SECRET, { expiresIn: '12h' });
   res.json({ code: 0, data: { token, admin: { id: admin.id.toString(), username: admin.username, displayName: admin.displayName, role: admin.role } } });
 });
 
@@ -72,7 +78,8 @@ app.get('/api/admin/users', auth, async (req, res) => {
   const { current = '1', pageSize = '20', keyword = '', status = '' } = req.query;
   const where = {
     ...(status !== '' ? { status: Number(status) } : {}),
-    ...(keyword ? { OR: [{ username: { contains: keyword } }, { phone: { contains: keyword } }, { nickname: { contains: keyword } }] } : {}),
+    ...(keyword ? { OR: [...(/^\d{1,18}$/.test(keyword) ? [{ id: BigInt(keyword) }] : []), ...['username', 'phone', 'nickname', 'email'].map(k => ({ [k]: { contains: String(keyword) } }))] } : {}),
+    ...(/^\d{1,18}$/.test(req.query.memberTierId) ? { memberTierId: BigInt(req.query.memberTierId) } : {}),
   };
   const [total, rows] = await Promise.all([
     prisma.user.count({ where }),
@@ -82,8 +89,16 @@ app.get('/api/admin/users', auth, async (req, res) => {
 });
 
 // 新建用户（后台手工创建，如测试账号/渠道合作账号）
+async function enabledTier(id) {
+  if (!['string', 'number'].includes(typeof id) || !/^[1-9]\d{0,17}$/.test(String(id))) return false;
+  return Boolean(await prisma.memberTier.findFirst({
+    where: { id: BigInt(id), enabled: true }, select: { id: true },
+  }));
+}
+
 app.post('/api/admin/users', auth, requireRole('superadmin', 'operator'), async (req, res) => {
   const { username, phone, email, nickname, password, memberTierId } = req.body || {};
+  if (memberTierId && !await enabledTier(memberTierId)) return res.status(400).json({code:'INVALID_TIER', message:'等级不存在或已停用'});
   if (!username && !phone && !email) return res.status(400).json({ code: 'BAD_REQUEST', message: '用户名、手机号、邮箱至少填一项' });
   try {
     const user = await prisma.user.create({
@@ -105,7 +120,12 @@ app.post('/api/admin/users', auth, requireRole('superadmin', 'operator'), async 
 });
 
 app.delete('/api/admin/users/:id', auth, requireRole('superadmin'), async (req, res) => {
-  await prisma.user.delete({ where: { id: BigInt(req.params.id) } });
+  try {
+    await prisma.user.delete({ where: { id: BigInt(req.params.id) } });
+  } catch (err) {
+    if (err.code === 'P2003') return res.status(409).json({ code: 'HAS_RECORDS', message: '该用户存在关联记录，请改为封禁' });
+    throw err;
+  }
   await writeAudit(req, 'user.delete', 'user', req.params.id, {});
   res.json({ code: 0, data: { ok: true } });
 });
@@ -119,6 +139,7 @@ app.post('/api/admin/users/:id/status', auth, requireRole('superadmin', 'operato
 
 app.post('/api/admin/users/:id/member-tier', auth, requireRole('superadmin', 'operator'), async (req, res) => {
   const { memberTierId } = req.body || {};
+  if (memberTierId && !await enabledTier(memberTierId)) return res.status(400).json({code:'INVALID_TIER', message:'等级不存在或已停用'});
   await prisma.user.update({ where: { id: BigInt(req.params.id) }, data: { memberTierId: memberTierId ? BigInt(memberTierId) : null } });
   await writeAudit(req, 'user.set_tier', 'user', req.params.id, { memberTierId });
   res.json({ code: 0, data: { ok: true } });
@@ -132,10 +153,22 @@ app.get('/api/admin/member-tiers', auth, async (_req, res) => {
 
 // ---------- 审计日志 ----------
 app.get('/api/admin/audit-logs', auth, requireRole('superadmin'), async (req, res) => {
-  const { current = '1', pageSize = '20' } = req.query;
-  const [total, rows] = await Promise.all([
-    prisma.auditLog.count(),
-    prisma.auditLog.findMany({ orderBy: { id: 'desc' }, skip: (Number(current) - 1) * Number(pageSize), take: Number(pageSize) }),
+  const { current = '1', pageSize = '20', username, action, targetType, targetId, ip } = req.query;
+  if (![current, pageSize].every(v => typeof v === 'string' && /^[1-9]\d{0,5}$/.test(v)) || +pageSize > 100) {
+    return res.status(400).json({ code: 'INVALID', message: '分页参数无效' });
+  }
+  const match = v => ({ contains: String(v).trim(), mode: 'insensitive' });
+  const where = {
+    ...(username && { adminUser: { username: match(username) } }),
+    ...(action && { action: match(action) }),
+    ...(targetType && { targetType: String(targetType) }),
+    ...(targetId && { targetId: String(targetId) }),
+    ...(ip && { ip: String(ip) }),
+  };
+  const [total, rows] = await prisma.$transaction([
+    prisma.auditLog.count({ where }),
+    prisma.auditLog.findMany({ where, include: { adminUser: { select: { username: true } } },
+      orderBy: { id: 'desc' }, skip: (+current - 1) * +pageSize, take: +pageSize }),
   ]);
   res.json({ code: 0, data: { total, rows: rows.map((r) => ({ ...r, id: r.id.toString(), adminId: r.adminId.toString() })) } });
 });
@@ -151,6 +184,8 @@ registerStorageRoutes(app, { prisma, auth, requireRole, writeAudit });
 const userAuth = createUserAuth({ prisma, jwtSecret: JWT_SECRET });
 registerAuthRoutes(app, { prisma, JWT_SECRET });
 registerGatewayRoutes(app, { prisma, userAuth });
+registerFinance(app, { prisma, auth, requireRole });
+registerOperations(app, { prisma, auth, requireRole });
 
 // 过期上传清理（参考图默认 7 天；每 30 分钟扫一次）
 const sweepExpiredUploads = async () => {

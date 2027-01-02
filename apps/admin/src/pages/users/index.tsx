@@ -1,3 +1,4 @@
+import { UserDetail } from '../operations';
 import { PlusOutlined, UserOutlined } from '@ant-design/icons';
 import {
   ModalForm,
@@ -23,7 +24,7 @@ import {
 const fmtTime = (v?: string) => (v ? new Date(v).toLocaleString('zh-CN', { hour12: false }) : '—');
 
 export default function UsersPage() {
-  const actionRef = useRef<ActionType>();
+  const actionRef = useRef<ActionType | undefined>(undefined);
   const { message } = App.useApp();
   const [tiers, setTiers] = useState<any[]>([]);
 
@@ -42,7 +43,7 @@ export default function UsersPage() {
   const [createOpen, setCreateOpen] = useState(false);
 
   useEffect(() => {
-    listMemberTiers().then((res) => setTiers(res?.data || []));
+    listMemberTiers().then((res) => setTiers((res?.data || []).filter((t: any) => t.enabled)));
   }, []);
 
   const columns: ProColumns<any>[] = [
@@ -55,7 +56,7 @@ export default function UsersPage() {
         <Space>
           <Avatar size={32} icon={<UserOutlined />} src={r.avatarUrl || undefined} style={{ backgroundColor: '#e6f4ff', color: '#1677ff' }} />
           <Space direction="vertical" size={0}>
-            <span style={{ fontWeight: 500 }}>{r.nickname || r.username || '未命名'}</span>
+            <UserDetail user={r} />
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {r.username || r.phone || r.email || '—'}
             </Typography.Text>
@@ -81,7 +82,8 @@ export default function UsersPage() {
       title: '会员等级',
       dataIndex: 'memberTierId',
       width: 110,
-      search: false,
+      valueType: 'select',
+      valueEnum: Object.fromEntries(tiers.map(t => [t.id, { text: t.name }])),
       render: (_, r) =>
         r.memberTier ? <Tag color="blue">{r.memberTier.name}</Tag> : <Tag>免费版</Tag>,
     },
@@ -199,6 +201,7 @@ export default function UsersPage() {
             pageSize: params.pageSize,
             keyword: params.nickname || '',
             status: params.status ?? '',
+            memberTierId: params.memberTierId,
           });
           return { data: res?.data?.rows || [], total: res?.data?.total || 0, success: true };
         }}
@@ -240,6 +243,7 @@ export default function UsersPage() {
               actionRef.current?.reload();
               return true;
             }
+            return false;
           } catch (e: any) {
             message.error(e?.response?.data?.message || '创建失败');
             return false;

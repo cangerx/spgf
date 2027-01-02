@@ -67,7 +67,7 @@ const fromFormParams = (v: any) => ({
 });
 
 export default function ModelPage() {
-  const actionRef = useRef<ActionType>();
+  const actionRef = useRef<ActionType | undefined>(undefined);
   const { message } = App.useApp();
   const [form] = Form.useForm();
   const [open, setOpen] = useState(false);
@@ -323,6 +323,7 @@ export default function ModelPage() {
               actionRef.current?.reload();
               return true;
             }
+            return false;
           } catch (e: any) {
             message.error(e?.response?.data?.message || '保存失败');
             return false;

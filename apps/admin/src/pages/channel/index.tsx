@@ -32,7 +32,7 @@ const TYPE_LABEL: Record<string, { text: string; color: string }> = {
 };
 
 export default function ChannelPage() {
-  const actionRef = useRef<ActionType>();
+  const actionRef = useRef<ActionType | undefined>(undefined);
   const { message } = App.useApp();
   const [form] = Form.useForm();
   const [open, setOpen] = useState(false);
@@ -208,6 +208,7 @@ export default function ChannelPage() {
                 actionRef.current?.reload();
                 return true;
               }
+              return false;
             } catch (e: any) {
               message.error(e?.response?.data?.message || '保存失败');
               return false;
