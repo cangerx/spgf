@@ -25,11 +25,11 @@ export function createUserAuth({ prisma, jwtSecret }) {
 export async function pickChannelForModel(prisma, modelKey) {
   const model = await prisma.model.findFirst({
     where: { modelKey, status: 1 },
-    include: { channels: { where: { enabled: true, channel: { status: 1 } }, orderBy: { priority: 'asc' }, include: { channel: true } } },
+    include: { channels: { where: { enabled: true, channel: { status: 1 } }, orderBy: [{ priority: 'asc' }, { id: 'asc' }], include: { channel: true } } },
   });
   if (!model) return { error: 'MODEL_NOT_FOUND', message: `模型 ${modelKey} 不存在或已下架` };
   if (!model.channels.length) return { error: 'MODEL_NO_CHANNEL', message: `模型 ${modelKey} 暂无可用渠道` };
-  return { model, channel: model.channels[0].channel };
+  return { model };
 }
 
 export const upstreamBase = (channel) => (channel.baseUrl || '').replace(/\/+$/, '');
@@ -37,14 +37,14 @@ export const upstreamKey = (channel) => (channel.apiKeyEnc ? decryptSecret(chann
 export const upstreamHeaders = (channel) => ({ Authorization: `Bearer ${upstreamKey(channel)}` });
 
 // ---------- 上游转发 ----------
-export async function forwardJson(channel, path, { method = 'GET', body, headers = {}, signal } = {}) {
+export async function forwardJson(channel, path, { method = 'GET', body, headers = {}, signal, redirect } = {}) {
   const base = upstreamBase(channel);
   if (!base) throw new Error('渠道未配置 baseUrl');
   const response = await fetch(`${base}${path}`, {
     method,
     headers: { ...upstreamHeaders(channel), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
     body: body ? JSON.stringify(body) : undefined,
-    signal,
+    signal, redirect,
   });
   return response;
 }

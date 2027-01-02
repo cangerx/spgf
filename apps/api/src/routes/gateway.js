@@ -7,7 +7,8 @@ import {
   forwardJson,
   streamUpstream,
 } from '../lib/gateway.js';
-import { reserve, finish, check, modelAccess, catalogPrice } from '../lib/billing.js';
+import { reserve, switchChannel, finish, check, modelAccess, catalogPrice } from '../lib/billing.js';
+import { loadRiskSettings } from '../lib/risk.js';
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 200 * 1024 * 1024 },
@@ -55,9 +56,13 @@ async function videoResult(db, task, data, create = false) {
       : null,
   });
 }
-async function submit(channel, path, req) {
+async function submit(channel, path, req, risk) {
+  const options = {
+    ...(risk.submitTimeoutSeconds && { signal: AbortSignal.timeout(risk.submitTimeoutSeconds * 1000) }),
+    ...(risk.failoverEnabled && { redirect: 'error' }),
+  };
   if (!req.files?.length)
-    return forwardJson(channel, path, { method: 'POST', body: req.body });
+    return forwardJson(channel, path, { method: 'POST', body: req.body, ...options });
   const form = new FormData();
   for (const [k, v] of Object.entries(req.body))
     if (Array.isArray(v)) {
@@ -73,8 +78,48 @@ async function submit(channel, path, req) {
     method: 'POST',
     headers: upstreamHeaders(channel),
     body: form,
+    ...options,
   });
 }
+// 只接受空响应或常规限流错误。任务号、结果、非标准响应都留给财务复核。
+async function rejectedByRateLimit(up) {
+  if (up.headers.has('location') || up.headers.has('x-task-id')) return false;
+  const text = (await up.text()).trim();
+  if (!text) return true;
+  const body = JSON.parse(text);
+  const simpleFields = (obj, keys) =>
+    obj != null && typeof obj === 'object' && !Array.isArray(obj) &&
+    Object.entries(obj).every(([key, value]) =>
+      keys.includes(key) && (value == null || ['string', 'number'].includes(typeof value)));
+  if (body == null || typeof body !== 'object' || Array.isArray(body)) return false;
+  const { error, ...fields } = body;
+  return simpleFields(fields, ['message', 'code', 'type', 'detail']) &&
+    (error == null || typeof error === 'string' ||
+      simpleFields(error, ['message', 'code', 'type', 'param']));
+}
+
+async function attemptSubmission(channel, path, req, risk) {
+  let up;
+  try {
+    up = await submit(channel, path, req, risk);
+  } catch (error) {
+    const code = error.cause?.code;
+    if (!risk.failoverEnabled || !['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(code))
+      throw error;
+    return { status: 502, reason: code, retryable: true, message: '上游连接失败' };
+  }
+  if (up.ok) return { up };
+  const { status } = up;
+  const reason = `HTTP ${status}`;
+  if (status === 429) {
+    if (!await rejectedByRateLimit(up)) throw Error('上游受理状态不明');
+    return { status, reason, retryable: true, message: '上游拒绝请求' };
+  }
+  await up.body?.cancel();
+  const uncertain = status >= 500 || status === 408;
+  return { status, reason, uncertain, message: uncertain ? '上游状态待核对' : '上游拒绝请求' };
+}
+
 async function readChat(up, res) {
   const decoder = new TextDecoder();
   let pending = '',
@@ -160,24 +205,33 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
         );
         const picked = await pickChannelForModel(prisma, req.body.model);
         check(!picked.error, picked.message, 404);
-        const { model, channel } = picked;
+        const { model } = picked;
         if (await blockPrompt(prisma, req, kind))
           return res.status(422).json({ code: 'PROMPT_BLOCKED', message: '提示词未通过审核，请修改后重试' });
-        task = await reserve(prisma, req, model, channel, kind);
+        const risk = await loadRiskSettings(prisma);
+        const [primary] = model.channels;
+        const bindings = risk.failoverEnabled
+          ? model.channels.filter(b => b.protocolScript === primary.protocolScript)
+          : [primary];
+        task = await reserve(prisma, req, model, bindings, kind, risk);
         res.set('X-Task-Id', task.id);
-        const up = await submit(channel, path, req);
-        if (!up.ok) {
-          const uncertain = up.status >= 500 || up.status === 408;
-          await finish(prisma, task.id, uncertain ? 'review' : 'released', {
-            status: uncertain ? 'unknown' : 'failed',
-            error: `HTTP ${up.status}`,
+        let up;
+        for (const [index, binding] of bindings.entries()) {
+          const attempt = await attemptSubmission(binding.channel, path, req, risk);
+          if (attempt.up) {
+            up = attempt.up;
+            break;
+          }
+          const next = bindings[index + 1];
+          if (attempt.retryable && next) {
+            task = await switchChannel(prisma, task, next, attempt.reason);
+            continue;
+          }
+          await finish(prisma, task.id, attempt.uncertain ? 'review' : 'released', {
+            status: attempt.uncertain ? 'unknown' : 'failed',
+            error: attempt.reason,
           });
-          return res
-            .status(up.status)
-            .json({
-              message: uncertain ? '上游状态待核对' : '上游拒绝请求',
-              taskId: task.id,
-            });
+          return res.status(attempt.status).json({ message: attempt.message, taskId: task.id });
         }
         if (
           kind === 'chat' &&
@@ -230,7 +284,7 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
         if (task)
           await finish(prisma, task.id, 'review', {
             status: 'unknown',
-            error: '提交或响应异常，请核对上游',
+            error: e.name === 'TimeoutError' ? '生成请求超时，请核对上游' : '提交或响应异常，请核对上游',
           }).catch(() => {});
         if (res.headersSent) return res.end();
         return res

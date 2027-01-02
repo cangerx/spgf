@@ -1,3 +1,5 @@
+import { loadRiskSettings, riskKey, validRisk } from '../lib/risk.js';
+
 // 站点基础信息设置（全局 key-value）
 const SETTING_KEYS = [
   'siteName',
@@ -38,6 +40,30 @@ export default function registerSettingRoutes(app, { prisma, auth, requireRole, 
   // 管理端：读取
   app.get('/api/admin/settings', auth, async (_req, res) => {
     res.json({ code: 0, data: await loadAll() });
+  });
+
+  // 权限由 /api/admin/settings 的统一中间件校验。
+  app.get('/api/admin/settings/generation', async (_req, res) => {
+    res.json({ code: 0, data: await loadRiskSettings(prisma) });
+  });
+
+  app.put('/api/admin/settings/generation', async (req, res) => {
+    const value = req.body;
+    if (!validRisk(value))
+      return res.status(400).json({ code: 'BAD_REQUEST', message: '请填写完整策略，检查数值范围和开关状态' });
+    await prisma.$transaction(async tx => {
+      const before = await loadRiskSettings(tx);
+      await tx.setting.upsert({
+        where: { key: riskKey }, update: { value }, create: { key: riskKey, value },
+      });
+      await tx.auditLog.create({
+        data: {
+          adminId: BigInt(req.admin.sub), ip: req.ip, action: 'settings.generation.update',
+          targetType: 'settings', targetId: riskKey, detail: { before, after: value },
+        },
+      });
+    });
+    res.json({ code: 0, data: value });
   });
 
   // 管理端：保存（整体覆盖，仅传上来的 key）

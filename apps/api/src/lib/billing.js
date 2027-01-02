@@ -1,6 +1,7 @@
 import { autoReview, enqueueReview } from './moderation.js';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
+import { beijingDayStart } from './risk.js';
 const D = Prisma.Decimal;
 export function check(ok, message, status = 400) {
   if (!ok) throw Object.assign(new Error(message), { billing: true, status });
@@ -52,7 +53,32 @@ function quantity(input) {
   );
   return Number(input);
 }
-export async function reserve(db, req, model, channel, kind) {
+function channelCost(binding, units, referenceUnits) {
+  const reference = referenceUnits != null && binding.referenceCost != null;
+  const rate = reference ? binding.referenceCost : binding.unitCost;
+  return {
+    channelName: binding.channel.name,
+    costRate: rate?.toString() ?? null,
+    costSource: reference ? 'reference_video' : 'standard',
+    costUnits: reference ? referenceUnits : units,
+  };
+}
+
+export async function switchChannel(db, task, binding, reason) {
+  const { quote, meta } = task;
+  const change = { from: quote.channelName, to: binding.channel.name, reason };
+  // 先保存渠道，再发起下一次提交。只允许未受理的预占任务切换。
+  return db.generationTask.update({
+    where: { id: task.id, billingState: 'held', upstreamId: null, channelId: task.channelId },
+    data: {
+      channelId: binding.channelId,
+      quote: { ...quote, ...channelCost(binding, quote.units, quote.referenceUnits) },
+      meta: { ...meta, failovers: [...(meta.failovers ?? []), change] },
+    },
+  });
+}
+
+export async function reserve(db, req, model, bindings, kind, risk) {
   const userId = req.user.id,
     body = req.body,
     requestKey = req.get('Idempotency-Key');
@@ -98,6 +124,10 @@ export async function reserve(db, req, model, channel, kind) {
       if (body.seconds === undefined) body.seconds = meta.seconds;
       delete body.duration;
     }
+    if (risk.maxVideoSeconds) {
+      check(meta.seconds, '请填写视频时长');
+      check(meta.seconds <= risk.maxVideoSeconds, `单任务视频时长不能超过 ${risk.maxVideoSeconds} 秒`);
+    }
     meta.size = body.size ?? null;
   }
   if (kind === 'image') {
@@ -107,11 +137,11 @@ export async function reserve(db, req, model, channel, kind) {
   }
   let units = model.priceType === 'per_run' ? 1 : meta.seconds ?? meta.count;
   let breakdown, referenceUnits;
-  const binding = model.channels.find((c) => c.channelId === channel.id);
+  const [binding] = bindings;
   if (
     kind === 'video' &&
     model.priceType === 'per_second' &&
-    (model.billReferenceVideo || binding?.referenceCost != null)
+    (model.billReferenceVideo || bindings.some(b => b.referenceCost != null))
   ) {
     const { videoSeconds } = await import('./reference-video.js');
     const clips = await videoSeconds(db, req).catch(() => {
@@ -157,16 +187,25 @@ export async function reserve(db, req, model, channel, kind) {
           taskId: old.id,
         });
     }
-    const referenceRate =
-      referenceUnits != null && binding?.referenceCost != null;
-    const costRate = referenceRate ? binding.referenceCost : binding?.unitCost;
+    const createdAt = new Date();
+    if (risk.dailyLimit) {
+      const count = await tx.generationTask.count({
+        where: {
+          userId, createdAt: { gte: beijingDayStart(createdAt) },
+          billingState: { in: ['held', 'settled', 'review'] },
+        },
+      });
+      check(count < risk.dailyLimit, `已达到每日生成上限（${risk.dailyLimit} 次）`, 429);
+    }
+    if (risk.concurrentLimit) {
+      const count = await tx.generationTask.count({ where: { userId, billingState: 'held' } });
+      check(count < risk.concurrentLimit, `当前并发任务已达到上限（${risk.concurrentLimit} 个）`, 429);
+    }
     const quote = {
       reviewMode: model.reviewMode,
       ...breakdown,
-      channelName: channel.name,
-      costRate: costRate?.toString() ?? null,
-      costSource: referenceRate ? 'reference_video' : 'standard',
-      costUnits: referenceRate ? referenceUnits : units,
+      ...(referenceUnits != null && { referenceUnits }),
+      ...channelCost(binding, units, referenceUnits),
       price: (breakdown
         ? model.referenceVideoPrice ?? model.price
         : model.price
@@ -194,7 +233,8 @@ export async function reserve(db, req, model, channel, kind) {
         requestKey,
         modelKey: model.modelKey,
         modelId: model.id,
-        channelId: channel.id,
+        channelId: binding.channelId,
+        createdAt,
         kind,
         meta,
         quote,
