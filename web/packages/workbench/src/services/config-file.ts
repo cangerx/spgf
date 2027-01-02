@@ -1,3 +1,4 @@
+import { personalChannels, PLATFORM_CHANNEL_ID } from "@workbench/stores/use-platform-catalog";
 import type { ObjectStorageConfig } from "@infinite-canvas/shared/object-storage";
 import { defaultWorkspaceConfig, workspaceConfigSchema, type WorkspaceConfig } from "@infinite-canvas/shared/workspace-config";
 import { workspaceConfig } from "./workspace-config/runtime";
@@ -26,7 +27,8 @@ type AppConfigFile = {
 
 export async function exportAppConfig() {
     await Promise.all([callScriptsSaved, channelWrites.flush(), workspaceConfigWrites.flush()]);
-    const { config } = useConfigStore.getState();
+    const { config: current } = useConfigStore.getState();
+    const config = { ...current, channels: personalChannels(current.channels), models: [] };
     const { syncConnections, objectStorage } = await workspaceConfig.load() ?? defaultWorkspaceConfig;
     const { sources, schedule } = usePromptSourceStore.getState();
     const { scripts, removedBuiltinIds } = useCallScriptStore.getState();
@@ -48,13 +50,15 @@ export async function importAppConfig(file: File) {
     await Promise.all([channelWrites.flush(), workspaceConfigWrites.flush()]);
     const { scripts, removedBuiltinIds } = data.callScripts;
     await updateCallScripts(() => ({ scripts, removedBuiltinIds }));
-    const currentGroups = useConfigStore.getState().config.channels.flatMap((channel) => channel.groups);
-    void updateChannels(config.channels.map((channel) => ({ ...channel, groups: channel.groups.map((group) => {
+    const currentChannels = useConfigStore.getState().config.channels;
+    const platform = currentChannels.filter((channel) => channel.id === PLATFORM_CHANNEL_ID);
+    const currentGroups = currentChannels.flatMap((channel) => channel.groups);
+    void updateChannels([...personalChannels(config.channels).map((channel) => ({ ...channel, groups: channel.groups.map((group) => {
         const current = currentGroups.find((item) => item.id === group.id);
         return { ...group, hasApiKey: Boolean(group.apiKey || (group.hasApiKey && (current?.apiKey || current?.hasApiKey))) };
-    }) })));
+    }) })), ...platform]);
     await channelWrites.flush();
     await saveWorkspaceConfig(workspace.data);
-    useConfigStore.setState({ config: { ...config, channels: useConfigStore.getState().config.channels } });
+    useConfigStore.setState(({ config: current }) => ({ config: { ...config, channels: current.channels, models: current.models } }));
     usePromptSourceStore.getState().saveConfig(data.promptSources);
 }

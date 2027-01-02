@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { CircleUserRound, LogOut, Wallet } from "lucide-react";
-import { getPlatformToken, platformMe, setPlatformToken, syncPlatformChannel, type PlatformUser } from "@workbench/services/platform";
+import { getPlatformToken, platformMe, setPlatformToken, type PlatformUser } from "@workbench/services/platform";
 
 /**
  * 顶栏右侧的平台账号状态：未登录显示「登录」，已登录显示昵称与退出。
@@ -23,7 +23,6 @@ export function PlatformAccount() {
 
     const logout = () => {
         setPlatformToken("");
-        void syncPlatformChannel();
         setToken("");
         location.href = "/";
     };

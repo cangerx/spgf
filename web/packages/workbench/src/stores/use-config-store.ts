@@ -11,6 +11,7 @@ import { defaultCallScriptId } from "@workbench/lib/model-utils";
 import { defaultGenerationOptions, normalizeGenerationOptions, type GenerationOptions } from "@workbench/lib/generation-options";
 import type { MediaScale } from "@workbench/lib/media-size";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
+import { PLATFORM_CHANNEL_ID } from "./use-platform-catalog";
 import { listCallScripts } from "./use-call-script-store";
 import type { ModelChannel, ModelGroup, ChannelModel } from "@infinite-canvas/shared/channels";
 import type { CallScript, ModelCapability } from "@infinite-canvas/shared/models";
@@ -161,6 +162,9 @@ export function getModelConfigIssue(config: AiConfig, value: string, scripts: Ca
     else if (decoded && !group) reason = "groupUnavailable";
     else if (!channel || !group || !model) reason = "modelUnavailable";
     else if (!channel.baseUrl) reason = "baseUrlRequired";
+    else if (!group.apiKey && !group.hasApiKey && channel.id === PLATFORM_CHANNEL_ID) {
+        return { message: "请先登录视频工坊，再使用平台模型生成。" };
+    }
     else if (!group.apiKey && !group.hasApiKey) reason = "apiKeyRequired";
     else if (!scriptId) reason = "scriptRequired";
     else if (!script) reason = "scriptUnavailable";
@@ -321,6 +325,14 @@ async function importChannelFromUrl() {
     const next = { ...channel, groups: [...channel.groups, group] };
     void updateChannels(existing ? current.map((item) => item === existing ? next : item) : [...current, next]);
     useConfigStore.setState({ isConfigOpen: true, configSelection: { tab: "builtin:channels", channelId: channel.id, groupId: group.id }, autoFetchGroupId: apiKey ? group.id : null });
+}
+
+// 平台目录随账号更新，独立于个人渠道的保存队列。
+export function setPlatformChannel(channel?: ModelChannel) {
+    useConfigStore.setState((state) => {
+        const others = state.config.channels.filter((item) => item.id !== PLATFORM_CHANNEL_ID);
+        return { config: withChannels(state.config, channel ? [...others, channel] : others) };
+    });
 }
 
 export function updateChannels(value: ModelChannel[]) {

@@ -9,7 +9,15 @@ import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
-import { findGroupModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
+import { PLATFORM_CHANNEL_ID, PLATFORM_GROUP_ID, usePlatformCatalog } from "@workbench/stores/use-platform-catalog";
+import type { PlatformModel } from "@workbench/services/platform";
+import { decodeGroupModel, findGroupModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
+
+function priceLabel(model: PlatformModel) {
+    if (model.price == null) return "";
+    const unit = model.priceType === "per_second" ? "秒" : model.priceType === "per_image" ? "张" : "次";
+    return `¥${model.price}/${unit}`;
+}
 
 type ModelPickerProps = {
     id?: string;
@@ -35,11 +43,24 @@ export function ModelPicker({ id, config, value, onChange, capability, className
     const [activeIndex, setActiveIndex] = useState(0);
     const [topGradientOpacity, setTopGradientOpacity] = useState(0);
     const [bottomGradientOpacity, setBottomGradientOpacity] = useState(0);
-    const options = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability)].filter((model): model is string => Boolean(model)))), [capability, config, value]);
-    const keyword = search.toLowerCase();
-    const visibleOptions = useMemo(() => keyword ? options.filter((model) => `${modelOptionName(model)} ${modelProviderLabel(config, model)}`.toLowerCase().includes(keyword)) : options, [config, keyword, options]);
+    const catalog = usePlatformCatalog((state) => state.models);
+    const options = useMemo(() => {
+        const available = selectableModelsByCapability(config, capability);
+        const preserve = config.channelMode === "local" && !capability && value && decodeGroupModel(value)?.groupId !== PLATFORM_GROUP_ID;
+        return Array.from(new Set(preserve ? [value, ...available] : available));
+    }, [capability, config, value]);
+    const details = useMemo(() => new Map(options.map((value) => {
+        const found = findGroupModel(config, value);
+        return [value, found?.channel.id === PLATFORM_CHANNEL_ID ? catalog.get(modelOptionName(value)) : undefined];
+    })), [catalog, config, options]);
+    const keyword = search.trim().toLowerCase();
+    const visibleOptions = useMemo(() => keyword ? options.filter((model) => {
+        const info = details.get(model);
+        return [modelOptionName(model), modelProviderLabel(config, model), info?.name, info?.hotBadge, ...(info?.tags ?? [])].join(" ").toLowerCase().includes(keyword);
+    }) : options, [config, details, keyword, options]);
     const current = value || "";
     const selected = current && options.includes(current) ? current : "";
+    const selectedInfo = details.get(selected);
     const pickerPlaceholder = placeholder || "选择模型";
 
     const syncScrollGradients = useCallback(() => {
@@ -109,10 +130,11 @@ export function ModelPicker({ id, config, value, onChange, capability, className
                     )}
                     onMouseDown={(event) => event.stopPropagation()}
                     onPointerDown={(event) => event.stopPropagation()}
-                    title={selected ? modelOptionLabel(config, selected) : pickerPlaceholder}
+                    title={selected ? [modelOptionLabel(config, selected), selectedInfo && priceLabel(selectedInfo)].filter(Boolean).join(" · ") : pickerPlaceholder}
                 >
                     <ModelIcon model={selected} />
-                    <span className="min-w-0 flex-1 truncate text-left">{selected ? modelOptionName(selected) : current ? "请先选择模型" : pickerPlaceholder}</span>
+                    <span className="min-w-0 flex-1 truncate text-left">{selected ? selectedInfo?.name || modelOptionName(selected) : current ? "请先选择模型" : pickerPlaceholder}</span>
+                    {selectedInfo && <span className="hidden shrink-0 text-xs tabular-nums text-muted-foreground sm:inline">{priceLabel(selectedInfo)}</span>}
                     <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground transition-transform duration-200 ease-out group-data-[state=open]:rotate-180" />
                 </button>
             </PopoverTrigger>
@@ -153,13 +175,15 @@ export function ModelPicker({ id, config, value, onChange, capability, className
                             }
                         }}
                         aria-label="搜索模型或渠道"
-                        placeholder="搜索模型或渠道"
+                        placeholder="搜索模型、标签或渠道"
                         className="h-8 border-0 bg-transparent px-2 shadow-none focus-visible:ring-0 dark:bg-transparent"
                     />
                 </div>
                 <div className="relative">
                     <div ref={list} role="listbox" aria-label="模型列表" onScroll={syncScrollGradients} className="thin-scrollbar max-h-[min(18rem,calc(var(--radix-popover-content-available-height)_-_3rem))] overflow-y-auto overscroll-contain p-1">
                         {visibleOptions.map((model, index) => {
+                            const info = details.get(model);
+                            const discounted = info?.listPrice != null && info.price != null && info.listPrice > info.price;
                             const highlighted = index === activeIndex;
                             const isSelected = model === current;
                             return (
@@ -178,8 +202,21 @@ export function ModelPicker({ id, config, value, onChange, capability, className
                                     {highlighted ? <motion.span layoutId={`model-picker-active-${pickerId}`} transition={MOTION_TAB_SPRING} aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-lg bg-accent" /> : null}
                                     <span className="relative z-10 flex shrink-0 items-center"><ModelIcon model={model} /></span>
                                     <span className="relative z-10 min-w-0 flex-1">
-                                        <span className="block truncate">{modelOptionName(model)}</span>
-                                        {modelProviderLabel(config, model) ? <span className="block truncate text-xs text-muted-foreground">{modelProviderLabel(config, model)}</span> : null}
+                                        <span className="flex items-center gap-1.5">
+                                            <span className="min-w-0 truncate">{info?.name || modelOptionName(model)}</span>
+                                            {info?.isHot && <span className="max-w-20 truncate rounded bg-orange-500/10 px-1 text-xs text-orange-700 dark:text-orange-300">{info.hotBadge || "热门"}</span>}
+                                        </span>
+                                        {info ? <>
+                                            <span className="mt-0.5 block text-xs tabular-nums">
+                                                {discounted && <span className="mr-1 text-muted-foreground">会员价</span>}
+                                                {priceLabel(info)}
+                                                {discounted && <del className="ml-1.5 text-muted-foreground">¥{info.listPrice}</del>}
+                                            </span>
+                                            {info.billReferenceVideo && <span className="block text-xs text-muted-foreground">
+                                                带参考视频 ¥{info.referenceVideoPrice ?? info.price}/秒，按生成与参考总时长计费
+                                            </span>}
+                                            <span className="block truncate text-xs text-muted-foreground">{[info.id, ...(info.tags ?? [])].join(" · ")}</span>
+                                        </> : modelProviderLabel(config, model) ? <span className="block truncate text-xs text-muted-foreground">{modelProviderLabel(config, model)}</span> : null}
                                     </span>
                                     {isSelected ? <motion.span initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={MOTION_POPOVER_SPRING} className="relative z-10 shrink-0"><CheckIcon className="size-4" /></motion.span> : null}
                                 </motion.button>

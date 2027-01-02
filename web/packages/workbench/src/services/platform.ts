@@ -1,5 +1,6 @@
+import { PLATFORM_CHANNEL_ID, PLATFORM_GROUP_ID, usePlatformCatalog } from "@workbench/stores/use-platform-catalog";
 import type { ChannelModel, ModelChannel } from "@infinite-canvas/shared/channels";
-import { createModelChannel, createModelGroup, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
+import { createModelChannel, createModelGroup, setPlatformChannel } from "@workbench/stores/use-config-store";
 
 /**
  * 视频工坊平台（apps/api）接入：
@@ -9,8 +10,7 @@ import { createModelChannel, createModelGroup, updateChannels, useConfigStore } 
  */
 
 export const PLATFORM_API = (import.meta.env.VITE_PLATFORM_API || "http://127.0.0.1:8000").replace(/\/+$/, "");
-export const PLATFORM_CHANNEL_ID = "spgf-platform";
-export const PLATFORM_GROUP_ID = "spgf-platform-user";
+
 const TOKEN_KEY = "spgf_user_token";
 
 export function getPlatformToken() {
@@ -56,6 +56,9 @@ export type PlatformModel = {
     params?: { resolutions?: string[]; durations?: number[]; ratios?: string[] } | null;
     priceType?: string;
     price?: number;
+    listPrice?: number;
+    referenceVideoPrice?: number | null;
+    billReferenceVideo?: boolean;
     isHot?: boolean;
     hotBadge?: string | null;
     available?: boolean;
@@ -94,21 +97,20 @@ function buildPlatformChannel(models: PlatformModel[]): ModelChannel {
     });
 }
 
-/**
- * 把平台模型目录注入渠道配置（幂等：固定渠道 ID，重复调用只更新不重复）。
- * 未登录时不注入，用户仍可手动配置自己的渠道。
- */
+let catalogRequest = 0;
+
 export async function syncPlatformChannel() {
+    const token = getPlatformToken();
+    const request = ++catalogRequest;
+    let models: PlatformModel[] = [];
     try {
-        const models = await fetchPlatformModels();
-        const current = useConfigStore.getState().config.channels;
-        const others = current.filter((c) => c.id !== PLATFORM_CHANNEL_ID);
-        const next = [...others, buildPlatformChannel(models)];
-        await updateChannels(next);
-        console.log(`[platform] synced ${models.length} models`);
+        models = await fetchPlatformModels();
     } catch (error) {
         console.warn("[platform] sync failed", error);
     }
+    if (request !== catalogRequest || token !== getPlatformToken()) return;
+    usePlatformCatalog.setState({ models: new Map(models.map((model) => [model.id, model])) });
+    setPlatformChannel(models.length ? buildPlatformChannel(models) : undefined);
 }
 
 export type WalletEntry = {

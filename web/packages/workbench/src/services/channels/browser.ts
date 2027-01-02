@@ -1,3 +1,4 @@
+import { personalChannels } from "@workbench/stores/use-platform-catalog";
 import { appDatabase } from "@workbench/utils/indexed-db";
 import { network } from "@workbench/services/network/runtime";
 import localforage from "localforage";
@@ -9,9 +10,15 @@ import type { ModelChannel } from "@infinite-canvas/shared/channels";
 export function createBrowserChannels(): ChannelAdapter {
     const store = localforage.createInstance({ name: appDatabase, storeName: "channels", driver: localforage.INDEXEDDB });
     return {
-        load: () => store.getItem<ModelChannel[]>("channels"),
+        async load() {
+            const saved = await store.getItem<ModelChannel[]>("channels");
+            if (!saved) return null;
+            const personal = personalChannels(saved);
+            if (personal.length !== saved.length) await store.setItem("channels", personal);
+            return personal;
+        },
         async save(channels) {
-            await store.setItem("channels", channels);
+            await store.setItem("channels", personalChannels(channels));
             return channels;
         },
         listModels: (channel, group, format, signal) => fetchChannelModels(channel.baseUrl, group.apiKey, format, network.url, signal),
