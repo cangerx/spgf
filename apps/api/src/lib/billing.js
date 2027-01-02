@@ -78,7 +78,32 @@ export async function reserve(db, req, model, channel, kind) {
     body.n = meta.count;
     check(meta.count <= 100, '图片数量超限');
   }
-  const units = model.priceType === 'per_run' ? 1 : meta.seconds ?? meta.count;
+  let units = model.priceType === 'per_run' ? 1 : meta.seconds ?? meta.count;
+  let breakdown;
+  if (
+    kind === 'video' &&
+    model.priceType === 'per_second' &&
+    model.billReferenceVideo
+  ) {
+    const { videoSeconds } = await import('./reference-video.js');
+    const clips = await videoSeconds(db, req).catch(() => {
+      check(
+        false,
+        '无法核实参考视频时长，请上传有效视频或使用平台素材链接',
+        422
+      );
+    });
+    const seconds = clips.reduce((sum, value) => sum.plus(value), new D(0));
+    if (clips.length) {
+      units = seconds.plus(meta.seconds).toString();
+      breakdown = {
+        generatedSeconds: meta.seconds,
+        referenceSeconds: seconds.toString(),
+        referenceClips: clips,
+      };
+      Object.assign(meta, breakdown, { withRefs: true, billedSeconds: units });
+    }
+  }
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM users WHERE id=${userId} FOR UPDATE`;
     const user = await tx.user.findUnique({
@@ -106,6 +131,7 @@ export async function reserve(db, req, model, channel, kind) {
         });
     }
     const quote = {
+      ...breakdown,
       price: model.price.toString(),
       priceType: model.priceType,
       units,

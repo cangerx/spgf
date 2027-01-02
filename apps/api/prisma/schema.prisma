@@ -95,6 +95,7 @@ model Model {
   tags         String[] @default([])
   // 参数档位：{ resolutions:["720p"], durations:[6], ratios:["16:9","9:16"] }
   params       Json?
+  billReferenceVideo Boolean @default(true)
   priceType    String   @default("per_run") // per_run|per_second|per_image
   price        Decimal  @default(0) @db.Decimal(10, 4)
   status       Int      @default(1) // 1 上架 0 下架

@@ -135,6 +135,68 @@ export async function testBilling({ db, call, env, password, passwordHash }) {
     await call('finance/review', review);
     await call('finance/review', review, 409);
     assert.equal(await balance(), '0.78');
+    status = 'completed';
+    const { execFileSync } = await import('node:child_process');
+    const { default: ffmpeg } = await import('@ffmpeg-installer/ffmpeg');
+    const clip = (seconds) =>
+      execFileSync(ffmpeg.path, [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        `color=black:s=64x64:r=20:d=${seconds}`,
+        '-c:v',
+        'libx264',
+        '-movflags',
+        'frag_keyframe+empty_moov',
+        '-f',
+        'mp4',
+        'pipe:1',
+      ]);
+    const a = clip(1.25),
+      b = clip(3.75);
+    const submitRefs = async (...clips) => {
+      const form = new FormData();
+      form.append('model', 'video');
+      form.append('seconds', '10');
+      form.append('referenceSeconds', '999');
+      for (const bytes of clips)
+        form.append(
+          'video[]',
+          new Blob([bytes], { type: 'video/mp4' }),
+          'ref.mp4'
+        );
+      return fetch(base + 'videos', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token },
+        body: form,
+      });
+    };
+    const beforeHits = hits;
+    assert.equal((await submitRefs(Buffer.from('broken'))).status, 422);
+    assert.equal((await submitRefs(a, b)).status, 402);
+    assert.equal(hits, beforeHits);
+    await credit('refs-1');
+    const result = await submitRefs(a, b);
+    assert.equal(result.status, 200);
+    const taskId = (await result.json()).id;
+    const where = { modelKey: 'video' };
+    await db.model.update({ where, data: { billReferenceVideo: false } });
+    await request('videos/' + taskId);
+    const row = (await call('finance/usage?taskId=' + taskId)).rows[0];
+    assert.deepEqual(row.quote.referenceClips, ['1.25', '3.75']);
+    assert.equal(row.quote.units, '15');
+    assert.equal(row.charged, '1.2');
+    assert.equal(await balance(), '0.08');
+    await credit('refs-2');
+    await credit('refs-3');
+    const off = await submitRefs(a, b);
+    assert.equal(off.status, 200);
+    assert.equal(await balance(), '0.28');
+    console.log(
+      'PASS reference video 10 + 1.25 + 3.75 = 15, snapshot, disabled, invalid, insufficient'
+    );
     console.log(
       'PASS balance lock, idempotency, video settlement/refund, partial images, chat, manual review'
     );

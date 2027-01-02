@@ -10,6 +10,7 @@ const fmt = (m) => ({
   tags: m.tags,
   params: m.params,
   priceType: m.priceType,
+  billReferenceVideo: m.type === 'video' && m.priceType === 'per_second' && m.billReferenceVideo,
   price: Number(m.price),
   status: m.status,
   visibleGroups: m.visibleGroups,
@@ -77,6 +78,7 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
     if (body.tags !== undefined) d.tags = Array.isArray(body.tags) ? body.tags : [];
     if (body.params !== undefined) d.params = body.params;
     if (body.priceType !== undefined) d.priceType = body.priceType;
+    if (typeof body.billReferenceVideo === 'boolean') d.billReferenceVideo = body.billReferenceVideo;
     if (body.price !== undefined) d.price = Number(body.price);
     if (body.status !== undefined) d.status = Number(body.status);
     if (body.visibleGroups !== undefined) d.visibleGroups = Array.isArray(body.visibleGroups) ? body.visibleGroups : ['all'];

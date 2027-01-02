@@ -59,7 +59,9 @@ async function submit(channel, path, req) {
     return forwardJson(channel, path, { method: 'POST', body: req.body });
   const form = new FormData();
   for (const [k, v] of Object.entries(req.body))
-    if (v != null) form.append(k, String(v));
+    if (Array.isArray(v)) {
+      for (const item of v) form.append(`${k}[]`, typeof item === 'object' ? JSON.stringify(item) : String(item));
+    } else if (v != null) form.append(k, String(v));
   for (const f of req.files)
     form.append(
       f.fieldname,
@@ -129,6 +131,7 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
         tags: m.tags,
         params: m.params,
         priceType: m.priceType,
+        billReferenceVideo: m.type === 'video' && m.priceType === 'per_second' && m.billReferenceVideo,
         price: Number(m.price),
         visibleGroups: m.visibleGroups,
         isHot: m.isHot,

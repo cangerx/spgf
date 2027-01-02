@@ -6,6 +6,7 @@ import {
   ProFormList,
   ProFormSelect,
   ProFormSwitch,
+  ProFormDependency,
   ProFormText,
   ProFormTextArea,
   ProTable,
@@ -95,6 +96,7 @@ export default function ModelPage() {
       description: r.description,
       tags: r.tags || [],
       priceType: r.priceType,
+      billReferenceVideo: r.billReferenceVideo ?? true,
       price: r.price,
       status: r.status,
       isHot: r.isHot,
@@ -117,6 +119,7 @@ export default function ModelPage() {
     form.setFieldsValue({
       type: 'video',
       priceType: 'per_second',
+      billReferenceVideo: true,
       price: 0,
       status: 1,
       isHot: false,
@@ -374,6 +377,11 @@ export default function ModelPage() {
             <ProFormSwitch name="status" label="上架" />
           </Col>
         </Row>
+        <ProFormDependency name={['type', 'priceType']}>
+          {({ type, priceType }) => type === 'video' && priceType === 'per_second' ? (
+            <ProFormSwitch name="billReferenceVideo" label="参考视频计费" extra="按同一单价计费：生成时长 + 全部参考视频实际时长。" />
+          ) : null}
+        </ProFormDependency>
         <Row gutter={12}>
           <Col xs={8} sm={6}>
             <ProFormSwitch name="isHot" label="热门位" />

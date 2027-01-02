@@ -70,6 +70,10 @@ export default function Finance() {
             },
           },
           {
+            title: '视频计费时长', search: false,
+            render: (_, {quote:q}:any) => q.referenceSeconds != null ? `生成 ${q.generatedSeconds} 秒 + 参考 ${q.referenceSeconds} 秒 = ${q.units} 秒` : '—',
+          },
+          {
             title: '单价 × 用量 × 折扣',
             search: false,
             render: (_, r: any) =>
