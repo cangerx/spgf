@@ -100,6 +100,31 @@ export async function testBilling({ db, call, env, password, passwordHash }) {
         receipt,
         remark: '计费测试',
       });
+    const catalog = async () => (await (await request('models')).json()).data;
+    const restricted = { modelKey: 'video' };
+    await db.model.update({
+      where: restricted,
+      data: { visibleGroups: ['eight'], referenceVideoPrice: '0.125', isHot: true },
+    });
+    const publicList = await (await fetch(base + 'models')).json();
+    assert(!publicList.data.some((item) => ['video', 'rate-test'].includes(item.id)));
+    assert.equal(publicList.data.find((item) => item.id === 'llm').capability, 'text');
+    assert.equal(publicList.data.find((item) => item.id === 'image').price, 0.2);
+    const member = await catalog();
+    assert.equal(member[0].id, 'video');
+    assert.equal(member[0].price, 0.08);
+    assert.equal(member[0].listPrice, 0.1);
+    assert.equal(member[0].referenceVideoPrice, 0.1);
+    assert(!member.some((item) => item.id === 'rate-test'));
+    const tier = { newApiGroup: 'eight' };
+    await db.memberTier.update({ where: tier, data: { enabled: false } });
+    const fallback = await catalog();
+    assert(!fallback.some((item) => item.id === 'video'));
+    assert(fallback.some((item) => item.id === 'rate-test'));
+    assert.equal((await video()).status, 403);
+    await db.memberTier.update({ where: tier, data: { enabled: true } });
+    await db.model.update({ where: restricted, data: { referenceVideoPrice: null } });
+    console.log('PASS guest catalog, member prices, disabled tier fallback and blocked generation');
     assert.equal((await video()).status, 402);
     assert.equal(hits, 0);
     await credit('bill-a');

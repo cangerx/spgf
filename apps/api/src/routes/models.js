@@ -75,6 +75,13 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
     res.json({ code: 0, data: fmt(m) });
   });
 
+  const validGroups = async (groups) => {
+    if (groups === undefined) return true;
+    if (!Array.isArray(groups) || !groups.length || groups.some((g) => typeof g !== 'string')) return false;
+    if (groups.includes('all')) return groups.length === 1;
+    return (await prisma.memberTier.count({ where: { newApiGroup: { in: groups } } })) === groups.length;
+  };
+
   const buildData = (body) => {
     const d = {};
     for (const k of ['modelKey', 'displayName', 'type', 'coverUrl', 'description', 'hotBadge']) {
@@ -87,7 +94,7 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
     if (body.referenceVideoPrice !== undefined) d.referenceVideoPrice = body.referenceVideoPrice;
     if (body.price !== undefined) d.price = Number(body.price);
     if (body.status !== undefined) d.status = Number(body.status);
-    if (body.visibleGroups !== undefined) d.visibleGroups = Array.isArray(body.visibleGroups) ? body.visibleGroups : ['all'];
+    if (body.visibleGroups !== undefined) d.visibleGroups = body.visibleGroups;
     if (body.isHot !== undefined) d.isHot = !!body.isHot;
     if (body.hotSort !== undefined) d.hotSort = Number(body.hotSort);
     return d;
@@ -95,6 +102,9 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
 
   app.post('/api/admin/models', auth, requireRole('superadmin', 'operator'), async (req, res) => {
     const body = req.body || {};
+    if (!(await validGroups(body.visibleGroups))) {
+      return res.status(400).json({ code: 'BAD_REQUEST', message: '请单选公开，或选择有效的会员等级' });
+    }
     if (body.channels != null && (!Array.isArray(body.channels) || body.channels.some(c => !c || [c.unitCost,c.referenceCost].some(v => v != null && (!['string','number'].includes(typeof v) || !/^\d{1,6}(\.\d{1,4})?$/.test(String(v))))))) {
       return res.status(400).json({code:'BAD_REQUEST',message:'渠道成本须为非负数，最多 4 位小数'});
     }
@@ -116,6 +126,9 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
   app.put('/api/admin/models/:id', auth, requireRole('superadmin', 'operator'), async (req, res) => {
     const id = BigInt(req.params.id);
     const body = req.body || {};
+    if (!(await validGroups(body.visibleGroups))) {
+      return res.status(400).json({ code: 'BAD_REQUEST', message: '请单选公开，或选择有效的会员等级' });
+    }
     if (body.channels != null && (!Array.isArray(body.channels) || body.channels.some(c => !c || [c.unitCost,c.referenceCost].some(v => v != null && (!['string','number'].includes(typeof v) || !/^\d{1,6}(\.\d{1,4})?$/.test(String(v))))))) {
       return res.status(400).json({code:'BAD_REQUEST',message:'渠道成本须为非负数，最多 4 位小数'});
     }

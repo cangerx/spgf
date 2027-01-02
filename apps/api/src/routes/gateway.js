@@ -6,7 +6,7 @@ import {
   forwardJson,
   streamUpstream,
 } from '../lib/gateway.js';
-import { reserve, finish, check } from '../lib/billing.js';
+import { reserve, finish, check, modelAccess, catalogPrice } from '../lib/billing.js';
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 200 * 1024 * 1024 },
@@ -106,9 +106,13 @@ async function readChat(up, res) {
   return failed ? 'released' : complete ? 'settled' : 'review';
 }
 export default function registerGatewayRoutes(app, { prisma, userAuth }) {
-  app.get('/v1/models', async (_, res) => {
+  const optionalUser = (req, res, next) =>
+    req.get('authorization') ? userAuth(req, res, next) : next();
+  app.get('/v1/models', optionalUser, async (req, res) => {
+    const { groups, discount } = modelAccess(req.user);
+    res.set('Cache-Control', 'private, no-store').vary('Authorization');
     const rows = await prisma.model.findMany({
-      where: { status: 1 },
+      where: { status: 1, visibleGroups: { hasSome: groups } },
       orderBy: [{ isHot: 'desc' }, { hotSort: 'desc' }, { id: 'asc' }],
       include: {
         channels: {
@@ -125,16 +129,12 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
         owned_by: 'spgf',
         name: m.displayName,
         type: m.type,
-        capability: m.type,
+        capability: m.type === 'llm' ? 'text' : m.type,
         coverUrl: m.coverUrl,
         description: m.description,
         tags: m.tags,
         params: m.params,
-        priceType: m.priceType,
-        referenceVideoPrice: m.type === 'video' && m.priceType === 'per_second' && m.billReferenceVideo && m.referenceVideoPrice != null ? Number(m.referenceVideoPrice) : null,
-        billReferenceVideo: m.type === 'video' && m.priceType === 'per_second' && m.billReferenceVideo,
-        price: Number(m.price),
-        visibleGroups: m.visibleGroups,
+        ...catalogPrice(m, discount),
         isHot: m.isHot,
         hotBadge: m.hotBadge,
         available: m.channels.length > 0,

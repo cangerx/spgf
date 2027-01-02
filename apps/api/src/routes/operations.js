@@ -165,6 +165,7 @@ export default function registerOperations(app, { prisma, auth, requireRole }) {
         if (!id) {
           if (
             typeof newApiGroup !== 'string' ||
+            newApiGroup === 'all' ||
             !/^[a-z][a-z0-9_-]{0,31}$/.test(newApiGroup)
           )
             return bad(res, '等级编码格式不正确');

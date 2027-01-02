@@ -83,11 +83,15 @@ try {
     billReferenceVideo: true,
   };
   await call('models', { ...pricing, referenceVideoPrice: -1 }, 400);
+  for (const visibleGroups of [[], ['unknown'], ['all', 'default'], 'default'])
+    await call('models', { ...pricing, visibleGroups }, 400);
   const configured = await call('models', {
+    visibleGroups: ['default'],
     ...pricing,
     referenceVideoPrice: 0.125,
   });
   assert.equal(configured.referenceVideoPrice, 0.125);
+  assert.deepEqual(configured.visibleGroups, ['default']);
   const cleared = await fetch(
     `http://127.0.0.1:${env.PORT}/api/admin/models/${configured.id}`,
     {

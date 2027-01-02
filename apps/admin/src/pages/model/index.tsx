@@ -19,6 +19,7 @@ import {
   createModel,
   deleteModel,
   listAllChannels,
+  listMemberTiers,
   listModels,
   setModelHot,
   updateModel,
@@ -75,12 +76,22 @@ export default function ModelPage() {
   const [form] = Form.useForm();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
+  const [tiers, setTiers] = useState<Array<{ newApiGroup: string; name: string; enabled: boolean }>>([]);
   const [channels, setChannels] = useState<any[]>([]);
 
   useEffect(() => {
+    listMemberTiers().then((res) => setTiers(res?.data || []));
     listAllChannels().then((res) => setChannels(res?.data || []));
   }, []);
 
+  const groupOptions = [
+    { value: 'all', label: '公开（含游客）' },
+    ...tiers.map((tier) => ({
+      value: tier.newApiGroup,
+      label: tier.enabled ? tier.name : `${tier.name}（停用）`,
+      disabled: !tier.enabled,
+    })),
+  ];
   const channelOptions = channels.map((c) => ({
     value: c.id,
     label: `${c.name}（${c.type}${c.status === 1 ? '' : '，已停用'}）`,
@@ -95,6 +106,7 @@ export default function ModelPage() {
       coverUrl: r.coverUrl,
       description: r.description,
       tags: r.tags || [],
+      visibleGroups: r.visibleGroups,
       priceType: r.priceType,
       billReferenceVideo: r.billReferenceVideo ?? true,
       price: r.price,
@@ -122,6 +134,7 @@ export default function ModelPage() {
     form.setFieldsValue({
       type: 'video',
       priceType: 'per_second',
+      visibleGroups: ['all'],
       billReferenceVideo: true,
       price: 0,
       referenceVideoPrice: null,
@@ -198,6 +211,15 @@ export default function ModelPage() {
           ¥{r.price} <span style={{ color: '#999', fontSize: 12 }}>/{PRICE_TYPE[r.priceType]?.slice(1) || '次'}</span>
         </span>
       ),
+    },
+    {
+      title: '可见范围',
+      dataIndex: 'visibleGroups',
+      width: 150,
+      search: false,
+      render: (_, r) => r.visibleGroups.map((code: string) =>
+        groupOptions.find((item) => item.value === code)?.label ?? code,
+      ).join('、') || '无',
     },
     {
       title: '渠道绑定',
@@ -364,6 +386,20 @@ export default function ModelPage() {
             <ProFormSelect name="tags" label="标签" mode="tags" placeholder="回车添加" />
           </Col>
         </Row>
+        <ProFormSelect
+          name="visibleGroups"
+          label="可见范围"
+          mode="multiple"
+          options={groupOptions}
+          extra="公开模型可供游客浏览。限定等级时，仅所选等级的登录用户可见并使用。"
+          rules={[
+            { required: true, message: '请选择可见范围' },
+            { validator: (_, codes: string[] = []) =>
+              codes.includes('all') && codes.length > 1
+                ? Promise.reject(new Error('公开与指定等级不能同时选择'))
+                : Promise.resolve() },
+          ]}
+        />
         <ProFormText name="coverUrl" label="封面图 URL" placeholder="可选" />
         <ProFormTextArea name="description" label="简介" placeholder="可选" />
         <Row gutter={12}>

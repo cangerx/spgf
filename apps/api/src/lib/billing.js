@@ -18,6 +18,31 @@ const total = (q, units) =>
     .times(units)
     .times(q.discount)
     .toDecimalPlaces(4, D.ROUND_HALF_UP);
+// 游客只读公开目录，登录用户使用启用的等级或普通分组。
+export function modelAccess(user) {
+  const tier = user?.memberTier?.enabled ? user.memberTier : null;
+  const group = tier?.newApiGroup ?? 'default';
+  return {
+    group,
+    groups: user ? ['all', group] : ['all'],
+    discount: String(tier?.discount ?? 1),
+  };
+}
+
+export function catalogPrice(model, discount) {
+  // 保留折后单价全部精度，生成结算时才按整单舍入。
+  const reference = model.type === 'video' && model.priceType === 'per_second' && model.billReferenceVideo;
+  return {
+    priceType: model.priceType,
+    price: model.price.times(discount).toNumber(),
+    listPrice: model.price.toNumber(),
+    billReferenceVideo: reference,
+    referenceVideoPrice: reference && model.referenceVideoPrice != null
+      ? model.referenceVideoPrice.times(discount).toNumber()
+      : null,
+  };
+}
+
 function quantity(input) {
   check(
     ['number', 'string'].includes(typeof input) &&
@@ -114,11 +139,9 @@ export async function reserve(db, req, model, channel, kind) {
       include: { memberTier: true },
     });
     check(user?.status === 1, '账户不可用', 403);
-    const tier = user.memberTier?.enabled ? user.memberTier : null,
-      group = tier?.newApiGroup ?? 'default';
+    const { group, groups, discount } = modelAccess(user);
     check(
-      model.visibleGroups.includes('all') ||
-        model.visibleGroups.includes(group),
+      groups.some((code) => model.visibleGroups.includes(code)),
       '当前等级不可用',
       403
     );
@@ -153,7 +176,7 @@ export async function reserve(db, req, model, channel, kind) {
       priceType: model.priceType,
       units,
       group,
-      discount: String(tier?.discount ?? 1),
+      discount,
     };
     check(
       new D(quote.discount).gt(0) && new D(quote.discount).lte(1),
