@@ -261,7 +261,9 @@ export default function finance(app, { prisma, auth, requireRole, writeAudit }) 
       id,
       state,
       {},
-      { adminId: BigInt(req.admin.sub), ip: req.ip, reason: reason.trim() }
+      { adminId: BigInt(req.admin.sub), ip: req.ip, reason: reason.trim() },
+      [],
+      { input_tokens: req.body.inputTokens, output_tokens: req.body.outputTokens }
     );
     reply(res, { id: task.id, billingState: task.billingState });
   });

@@ -241,6 +241,7 @@ try {
   assert.equal((await call('finance/accounts')).rows[0].balance, '0');
   assert.equal((await call('finance/orders')).total, 1);
   assert.equal((await call('finance/ledger')).total, 2);
+  await login('superadmin');
   await (
     await import('./billing.integration.mjs')
   ).testBilling({ db, call, env, password, passwordHash });

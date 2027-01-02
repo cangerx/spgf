@@ -1,3 +1,4 @@
+import { validRate } from '../lib/token-pricing.js';
 import registerModelImport from './model-import.js';
 const MODEL_TYPES = ['video', 'image', 'audio', 'llm'];
 
@@ -14,6 +15,7 @@ const fmt = (m) => ({
   referenceVideoPrice: m.referenceVideoPrice == null ? null : Number(m.referenceVideoPrice),
   billReferenceVideo: m.type === 'video' && m.priceType === 'per_second' && m.billReferenceVideo,
   price: Number(m.price),
+  outputPrice: m.outputPrice == null ? null : Number(m.outputPrice),
   status: m.status,
   visibleGroups: m.visibleGroups,
   reviewMode: m.reviewMode,
@@ -27,6 +29,7 @@ const fmt = (m) => ({
     channelName: mc.channel?.name,
     channelType: mc.channel?.type,
     channelStatus: mc.channel?.status,
+    outputCost: mc.outputCost == null ? null : Number(mc.outputCost),
     unitCost: mc.unitCost == null ? null : Number(mc.unitCost),
     referenceCost: mc.referenceCost == null ? null : Number(mc.referenceCost),
     priority: mc.priority,
@@ -39,6 +42,7 @@ const parseBindings = (channels) =>
   Array.isArray(channels)
     ? channels.map((c, i) => ({
         channelId: BigInt(c.channelId),
+        outputCost: c.outputCost ?? null,
         unitCost: c.unitCost ?? null,
         referenceCost: c.referenceCost ?? null,
         priority: Number(c.priority ?? i + 1),
@@ -85,6 +89,27 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
     return (await prisma.memberTier.count({ where: { newApiGroup: { in: groups } } })) === groups.length;
   };
 
+  function validatePricing(body, current = {}) {
+    const type = body.type ?? current.type;
+    const priceType = body.priceType ?? current.priceType;
+    if (body.channels != null && (!Array.isArray(body.channels) ||
+        body.channels.some(c => !c || [c.unitCost, c.outputCost, c.referenceCost].some(v => v != null && !validRate(v)))))
+      return '渠道成本须为非负数，最多 4 位小数';
+    if (priceType === 'per_token') {
+      if (type !== 'llm') return '仅文本模型支持 Token 计费';
+      const rates = {
+        ...(current.priceType === 'per_token' && {
+          price: String(current.price), outputPrice: String(current.outputPrice),
+        }),
+        ...body,
+      };
+      if (!validRate(rates.price) || !validRate(rates.outputPrice))
+        return '请填写每百万 Token 的输入和输出售价，最多 4 位小数';
+    } else if (type === 'llm' && (current.type !== 'llm' || current.priceType !== 'per_run' || priceType !== 'per_run')) {
+      return '新增文本模型请按 Token 计费';
+    } else if (body.outputPrice != null) return '仅按 Token 计费时可设置输出价';
+  }
+
   const buildData = (body) => {
     const d = {};
     for (const k of ['modelKey', 'displayName', 'type', 'coverUrl', 'description', 'hotBadge']) {
@@ -96,6 +121,7 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
     if (body.priceType !== undefined) d.priceType = body.priceType;
     if (typeof body.billReferenceVideo === 'boolean') d.billReferenceVideo = body.billReferenceVideo;
     if (body.referenceVideoPrice !== undefined) d.referenceVideoPrice = body.referenceVideoPrice;
+    if (body.outputPrice !== undefined) d.outputPrice = body.outputPrice;
     if (body.price !== undefined) d.price = Number(body.price);
     if (body.status !== undefined) d.status = Number(body.status);
     if (body.visibleGroups !== undefined) d.visibleGroups = body.visibleGroups;
@@ -111,9 +137,9 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
     if (!(await validGroups(body.visibleGroups))) {
       return res.status(400).json({ code: 'BAD_REQUEST', message: '请单选公开，或选择有效的会员等级' });
     }
-    if (body.channels != null && (!Array.isArray(body.channels) || body.channels.some(c => !c || [c.unitCost,c.referenceCost].some(v => v != null && (!['string','number'].includes(typeof v) || !/^\d{1,6}(\.\d{1,4})?$/.test(String(v))))))) {
-      return res.status(400).json({code:'BAD_REQUEST',message:'渠道成本须为非负数，最多 4 位小数'});
-    }
+    if (body.type === 'llm') body.priceType ??= 'per_token';
+    const error = validatePricing(body);
+    if (error) return res.status(400).json({ code: 'BAD_REQUEST', message: error });
     const rate = body.referenceVideoPrice;
     if (rate != null && (!['string', 'number'].includes(typeof rate) || !/^\d{1,6}(\.\d{1,4})?$/.test(String(rate)))) {
       return res.status(400).json({ code: 'BAD_REQUEST', message: '参考视频单价须为非负数，最多 4 位小数' });
@@ -137,9 +163,10 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
     if (!(await validGroups(body.visibleGroups))) {
       return res.status(400).json({ code: 'BAD_REQUEST', message: '请单选公开，或选择有效的会员等级' });
     }
-    if (body.channels != null && (!Array.isArray(body.channels) || body.channels.some(c => !c || [c.unitCost,c.referenceCost].some(v => v != null && (!['string','number'].includes(typeof v) || !/^\d{1,6}(\.\d{1,4})?$/.test(String(v))))))) {
-      return res.status(400).json({code:'BAD_REQUEST',message:'渠道成本须为非负数，最多 4 位小数'});
-    }
+    const current = await prisma.model.findUnique({ where: { id } });
+    if (!current) return res.status(404).json({ code: 'NOT_FOUND', message: '模型不存在' });
+    const error = validatePricing(body, current);
+    if (error) return res.status(400).json({ code: 'BAD_REQUEST', message: error });
     const rate = body.referenceVideoPrice;
     if (rate != null && (!['string', 'number'].includes(typeof rate) || !/^\d{1,6}(\.\d{1,4})?$/.test(String(rate)))) {
       return res.status(400).json({ code: 'BAD_REQUEST', message: '参考视频单价须为非负数，最多 4 位小数' });

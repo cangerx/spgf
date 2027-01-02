@@ -82,7 +82,7 @@ export async function modelCatalog(db, channel) {
       modelKey, displayName: text(item.display_name, 255) || modelKey,
       description: text(p?.description) || text(item.description) || old?.description || '',
       tags: (Array.isArray(tags) ? tags : text(tags).split(/[,，]/)).map(t => text(t, 50)).filter(Boolean).slice(0, 20),
-      type, priceType: old?.priceType ?? 'per_run',
+      type, priceType: type === 'llm' ? 'per_token' : old?.priceType ?? 'per_run',
       basePrice: basePrice(p) ?? old?.basePrice ?? null,
       snapshotDate: old ? snapshot.date : null,
       exists: known.has(modelKey),

@@ -41,12 +41,14 @@ const TYPE_LABEL: Record<string, { text: string; color: string }> = {
 };
 
 const PRICE_TYPE: Record<string, string> = {
+  per_token: '按 Token',
   per_run: '按次',
   per_second: '按秒',
   per_image: '按张',
 };
 
 const PROTOCOLS = [
+  { value: 'openai-chat', label: 'OpenAI Chat' },
   { value: 'openai-video-json', label: 'OpenAI Videos JSON' },
   { value: 'openai-video', label: 'OpenAI Videos' },
   { value: 'openai-multimodal-video', label: 'Videos 扩展协议' },
@@ -82,6 +84,8 @@ export default function ModelPage() {
   const actionRef = useRef<ActionType | undefined>(undefined);
   const { message } = App.useApp();
   const [form] = Form.useForm();
+  const modelType = Form.useWatch('type', form);
+  const token = Form.useWatch('priceType', form) === 'per_token';
   const [section, setSection] = useState('general');
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
@@ -120,6 +124,7 @@ export default function ModelPage() {
       priceType: r.priceType,
       billReferenceVideo: r.billReferenceVideo ?? true,
       price: r.price,
+      outputPrice: r.outputPrice,
       referenceVideoPrice: r.referenceVideoPrice ?? null,
       status: r.status,
       isHot: r.isHot,
@@ -129,6 +134,7 @@ export default function ModelPage() {
       channels: (r.channels || []).map((c: any) => ({
         channelId: c.channelId,
         unitCost: c.unitCost,
+        outputCost: c.outputCost,
         referenceCost: c.referenceCost,
         priority: c.priority,
         protocolScript: c.protocolScript,
@@ -217,9 +223,11 @@ export default function ModelPage() {
     {
       title: '价格',
       dataIndex: 'price',
-      width: 120,
+      width: 175,
       search: false,
-      render: (_, r) => (
+      render: (_, r) => r.priceType === 'per_token' ? (
+        <div>输入 ¥{r.price} · 输出 ¥{r.outputPrice}<br /><small>每百万 Token</small></div>
+      ) : (
         <span>
           ¥{r.price} <span style={{ color: '#999', fontSize: 12 }}>/{PRICE_TYPE[r.priceType]?.slice(1) || '次'}</span>
         </span>
@@ -354,6 +362,20 @@ export default function ModelPage() {
           okText: '保存模型',
           cancelText: '取消',
         }}
+        onValuesChange={(changed) => {
+          if (!changed.type) return;
+          const chat = changed.type === 'llm';
+          const priceType = chat ? 'per_token' : changed.type === 'video' ? 'per_second' : changed.type === 'image' ? 'per_image' : 'per_run';
+          form.setFieldsValue({
+            priceType,
+            price: chat ? null : 0,
+            outputPrice: null,
+            channels: (form.getFieldValue('channels') || []).map((c: any) => ({
+              ...c, unitCost: null, outputCost: null, referenceCost: null,
+              protocolScript: chat ? 'openai-chat' : 'openai-video-json',
+            })),
+          });
+        }}
         onFinishFailed={({ errorFields }) => {
           const first = errorFields[0]?.name;
           if (!first) return;
@@ -366,12 +388,14 @@ export default function ModelPage() {
           const { durations, resolutions, ratios, ...rest } = values;
           const data = {
             ...rest,
+            outputPrice: token ? rest.outputPrice : null,
             ...(rest.type === 'video' && rest.priceType === 'per_second' && rest.billReferenceVideo
               ? { referenceVideoPrice: rest.referenceVideoPrice ?? null } : {}),
             params: fromFormParams({ durations, resolutions, ratios }),
             channels: (rest.channels || []).map((c: any, i: number) => ({
               channelId: c.channelId,
               unitCost: c.unitCost ?? null,
+              outputCost: token ? c.outputCost ?? null : null,
               referenceCost: c.referenceCost ?? null,
               priority: Number(c.priority ?? i + 1),
               protocolScript: c.protocolScript,
@@ -422,7 +446,7 @@ export default function ModelPage() {
                         placeholder="主站展示名称"
                       />
                     </Col>
-                    <Col xs={12} sm={6}>
+                    <Col xs={12} sm={token ? 4 : 6}>
                       <ProFormSelect
                         name="type"
                         label="类型"
@@ -432,23 +456,34 @@ export default function ModelPage() {
                         rules={[{ required: true }]}
                       />
                     </Col>
-                    <Col xs={12} sm={6}>
+                    <Col xs={12} sm={token ? 5 : 6}>
                       <ProFormSelect
                         name="priceType"
                         label="计费方式"
-                        options={Object.entries(PRICE_TYPE).map(
+                        options={Object.entries(PRICE_TYPE).filter(([key]) =>
+                          modelType === 'llm'
+                            ? key === 'per_token' || (editing?.type === 'llm' && editing.priceType === 'per_run' && key === 'per_run')
+                            : key === 'per_run' || (key === 'per_image' && modelType === 'image') || (key === 'per_second' && modelType === 'video')
+                        ).map(
                           ([value, label]) => ({ value, label }),
                         )}
                       />
                     </Col>
-                    <Col xs={16} sm={8}>
+                    <Col xs={token ? 12 : 16} sm={token ? 7 : 8}>
                       <ProFormDigit
                         name="price"
-                        label="单价（¥）"
+                        label={token ? '输入价（元/百万 Token）' : '单价（¥）'}
+                        rules={[{ required: true, message: '请填写售价' }]}
+                        max={999999.9999}
                         min={0}
                         fieldProps={{ precision: 4 }}
                       />
                     </Col>
+                    {token && <Col xs={12} sm={8}>
+                      <ProFormDigit name="outputPrice" label="输出价（元/百万 Token）"
+                        rules={[{ required: true, message: '请填写输出售价' }]}
+                        min={0} max={999999.9999} fieldProps={{ precision: 4 }} />
+                    </Col>}
                     <Col xs={8} sm={4}>
                       <ProFormSwitch name="status" label="上架" />
                     </Col>
@@ -472,7 +507,7 @@ export default function ModelPage() {
                         ]}
                       />
                     </Col>
-                    <Col xs={24} sm={12}>
+                    {!token && <Col xs={24} sm={12}>
                       <ProFormDependency name={['type']}>
                         {({ type }) =>
                           ['image', 'video'].includes(type) && (
@@ -489,7 +524,7 @@ export default function ModelPage() {
                           )
                         }
                       </ProFormDependency>
-                    </Col>
+                    </Col>}
                   </Row>
                   <ProFormDependency name={['type', 'priceType']}>
                     {({ type, priceType }) =>
@@ -535,7 +570,7 @@ export default function ModelPage() {
                     name="channels"
                     creatorRecord={() => ({
                       enabled: true,
-                      protocolScript: 'openai-video-json',
+                      protocolScript: token ? 'openai-chat' : 'openai-video-json',
                     })}
                     creatorButtonProps={{ creatorButtonText: '添加渠道' }}
                     copyIconProps={false}
@@ -577,7 +612,7 @@ export default function ModelPage() {
                           ]}
                         />
                       </Col>
-                      <Col xs={16} sm={7}>
+                      <Col xs={16} sm={token ? 9 : 7}>
                         <ProFormDigit
                           name="priority"
                           label="优先级"
@@ -588,17 +623,17 @@ export default function ModelPage() {
                       <Col xs={8} sm={3}>
                         <ProFormSwitch name="enabled" label="启用" />
                       </Col>
-                      <Col xs={24} sm={10}>
+                      <Col xs={24} sm={token ? 6 : 10}>
                         <ProFormSelect
                           name="protocolScript"
                           label="协议"
                           options={PROTOCOLS}
                         />
                       </Col>
-                      <Col xs={24} sm={7}>
+                      <Col xs={24} sm={token ? 9 : 7}>
                         <ProFormDigit
                           name="unitCost"
-                          label="渠道成本（¥）"
+                          label={token ? '输入成本（元/百万 Token）' : '渠道成本（¥）'}
                           tooltip="按模型计费单位计算"
                           placeholder="留空表示未知"
                           min={0}
@@ -606,12 +641,12 @@ export default function ModelPage() {
                           fieldProps={{ precision: 4 }}
                         />
                       </Col>
-                      <Col xs={24} sm={7}>
+                      <Col xs={24} sm={token ? 9 : 7}>
                         <ProFormDigit
-                          name="referenceCost"
-                          label="参考成本（¥/秒）"
-                          tooltip="仅用于按秒计费的视频"
-                          placeholder="沿用普通成本"
+                          name={token ? 'outputCost' : 'referenceCost'}
+                          label={token ? '输出成本（元/百万 Token）' : '参考成本（¥/秒）'}
+                          tooltip={token ? '输入和输出成本均填写后才计算毛利' : '仅用于按秒计费的视频'}
+                          placeholder={token ? '留空表示未知' : '沿用普通成本'}
                           min={0}
                           max={999999.9999}
                           fieldProps={{ precision: 4 }}

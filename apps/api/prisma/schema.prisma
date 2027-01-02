@@ -100,7 +100,8 @@ model Model {
   reviewMode String @default("post")
   billReferenceVideo Boolean @default(true)
   referenceVideoPrice Decimal? @db.Decimal(10, 4)
-  priceType    String   @default("per_run") // per_run|per_second|per_image
+  priceType    String   @default("per_run") // per_run|per_second|per_image|per_token
+  outputPrice Decimal? @db.Decimal(10, 4) // per_token 时 price 和 outputPrice 分别为输入和输出元/百万 Token
   price        Decimal  @default(0) @db.Decimal(10, 4)
   status       Int      @default(1) // 1 上架 0 下架
   visibleGroups String[] @default(["all"]) // all|member|pro 等
@@ -123,6 +124,7 @@ model ModelChannel {
   modelId        BigInt
   channelId      BigInt
   priority       Int      @default(1) // 1 主渠道，2+ 备用
+  outputCost Decimal? @db.Decimal(10,4) // per_token 时仅指输出，unitCost 为输入
   unitCost Decimal? @db.Decimal(10,4)
   referenceCost Decimal? @db.Decimal(10,4)
   protocolScript String   @default("openai-video") // 协议脚本名
@@ -221,9 +223,9 @@ model GenerationTask {
   upstreamId String?
   requestKey String?
   billingState String? // held | settled | released | review; null = legacy
-  reserved Decimal? @db.Decimal(18,4)
-  charged Decimal? @db.Decimal(18,4)
-  estimatedCost Decimal? @db.Decimal(18,4)
+  reserved Decimal? @db.Decimal(26,12)
+  charged Decimal? @db.Decimal(26,12)
+  estimatedCost Decimal? @db.Decimal(26,12)
   settledAt DateTime?
   @@index([settledAt])
   quote Json?
@@ -291,8 +293,8 @@ model WalletEntry {
   reversalOf String? @unique
   original WalletEntry? @relation("Reversal", fields: [reversalOf], references: [id], onDelete: Restrict)
   reversal WalletEntry? @relation("Reversal")
-  amount Decimal @db.Decimal(18, 4)
-  balanceAfter Decimal @db.Decimal(18, 4)
+  amount Decimal @db.Decimal(26, 12)
+  balanceAfter Decimal @db.Decimal(26, 12)
   remark String
   adminId BigInt?
   taskId String?

@@ -1,3 +1,4 @@
+import { money } from './money';
 import { PageContainer } from '@ant-design/pro-components';
 import { request } from '@umijs/max';
 import { App, Button, Card, DatePicker, Space, Switch, Table, Tag } from 'antd';
@@ -28,8 +29,7 @@ type Snapshot = {
 type Result = { enabled: boolean; yesterday: string; rows: Snapshot[] };
 const sum = (r: Snapshot, key: 'tasks' | 'issues' | 'review' | 'missing') =>
   r.channels.reduce((n, c) => n + c[key], 0);
-const money = (value: string | null) =>
-  value == null ? '—' : `¥${Number(value).toFixed(4)}`;
+
 
 function Details({ channels }: { channels: Channel[] }) {
   return (

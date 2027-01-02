@@ -6,12 +6,31 @@ export async function testBilling({ db, call, env, password, passwordHash }) {
     status = 'completed';
   const mock = createServer(async (req, res) => {
     // 等待 multipart 请求写完再响应，避免客户端仍在上传时断开连接。
-    for await (const chunk of req) void chunk;
+    const chunks = [];
+    for await (const chunk of req) if (req.url.includes('chat')) chunks.push(chunk);
     res.setHeader('Content-Type', 'application/json');
     if (req.method === 'GET') return res.end(JSON.stringify({ status }));
     hits++;
     if (req.url.includes('images'))
       return res.end(JSON.stringify({ data: [{ url: 'test' }] }));
+    if (req.url.includes('chat') && JSON.parse(Buffer.concat(chunks)).model === 'text-test') {
+      const body = JSON.parse(Buffer.concat(chunks));
+      const choices = [{ finish_reason: 'stop', message: { content: 'ok' } }];
+      if (body.stream) {
+        assert.equal(body.stream_options.include_usage, true);
+        assert.equal(body.max_completion_tokens, 50);
+        assert(!Object.hasOwn(body, 'max_tokens'));
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.write('data: ' + JSON.stringify({ choices }) + '\n\ndata: {"usage":{"prompt_to');
+        return res.end('kens":1,"completion_tokens":1,"total_tokens":2}}\n\ndata: [DONE]\n\n');
+      }
+      const usage = {
+        normal: { prompt_tokens: 25, completion_tokens: 10, total_tokens: 35 },
+        invalid: { input_tokens: -1, output_tokens: 20 },
+        excess: { input_tokens: 100000, output_tokens: 2 },
+      }[body.user];
+      return res.end(JSON.stringify({ choices, usage }));
+    }
     if (req.url.includes('chat'))
       return res.end(
         JSON.stringify({ choices: [{ message: { content: 'ok' } }] })
@@ -289,6 +308,63 @@ export async function testBilling({ db, call, env, password, passwordHash }) {
     console.log(
       'PASS balance lock, idempotency, video settlement/refund, partial images, chat, manual review'
     );
+    const config = {
+      type: 'llm', modelKey: 'text-test', displayName: 'Text test',
+      price: 2, outputPrice: 6,
+      channels: [{ channelId: String(channel.id), unitCost: 1, outputCost: 3 }],
+    };
+    await call('models', { ...config, outputPrice: -1 }, 400);
+    await call('models', { ...config, type: 'image', priceType: 'per_token' }, 400);
+    const textModel = await call('models', config);
+    assert.equal(textModel.priceType, 'per_token');
+    assert.equal(textModel.channels[0].outputCost, 3);
+    const listed = (await catalog()).find(m => m.id === config.modelKey);
+    assert.equal(listed.price, 1.6);
+    assert.equal(listed.outputPrice, 4.8);
+    const chat = (options, key) => request('chat/completions', {
+      model: config.modelKey, messages: [{ role: 'user', content: 'hi' }], ...options,
+    }, key);
+    const usage = async id => (await call('finance/usage?taskId=' + id)).rows[0];
+    await credit('token-test');
+    assert.equal((await chat({ max_tokens: -1 })).status, 400);
+    assert.equal((await chat({ max_tokens: 99999999 })).status, 402);
+    const tokenResult = await chat({ user: 'normal' }, 'chat-token');
+    assert.equal(tokenResult.status, 200);
+    const billed = await usage(tokenResult.headers.get('x-task-id'));
+    assert.equal(billed.charged, '0.000088');
+    assert.equal(billed.estimatedCost, '0.000055');
+    assert.equal(billed.quote.inputTokens, 25);
+    assert.equal(billed.quote.outputTokens, 10);
+    assert.equal((await chat({ user: 'normal' }, 'chat-token')).status, 409);
+    const stream = await chat({ stream: true, max_completion_tokens: 50, stream_options: { include_usage: false } });
+    assert.match(await stream.text(), /\[DONE\]/);
+    const tiny = await usage(stream.headers.get('x-task-id'));
+    assert.equal(tiny.charged, '0.0000064');
+    assert.equal(tiny.estimatedCost, '0.000004');
+    const ledger = (await call('finance/ledger?taskId=' + tiny.id)).rows;
+    assert.equal(ledger.length, 2);
+    const { Prisma } = await import('@prisma/client');
+    assert(new Prisma.Decimal(ledger[0].amount).plus(ledger[1].amount).eq('-0.0000064'));
+    const summary = (await call('finance/report?group=model')).rows.find(r => r.bucket === config.modelKey);
+    assert.equal(summary.issues, 0);
+    assert.equal(summary.revenue, '0.0000944');
+    for (const user of ['missing', 'invalid', 'excess']) {
+      const id = (await chat({ user })).headers.get('x-task-id');
+      const row = await usage(id);
+      assert.equal(row.billingState, 'review');
+      assert.equal(row.charged, null);
+      const review = { id, state: 'settled', reason: '核对后补录' };
+      await call('finance/review', review, 400);
+      if (user === 'missing') {
+        await call('models/' + textModel.id, { outputPrice: 10 }, 200, 'PUT');
+        await call('finance/review', { ...review, inputTokens: 25, outputTokens: 10 });
+        assert.equal((await usage(id)).charged, billed.charged);
+      } else {
+        await call('finance/review', { ...review, state: 'released' });
+      }
+      assert.equal((await call('finance/ledger?taskId=' + id)).total, 2);
+    }
+    console.log('PASS Token billing, discount, SSE split usage, missing/invalid usage, overage and frozen rates');
   } finally {
     mock.close();
     mock.closeAllConnections();

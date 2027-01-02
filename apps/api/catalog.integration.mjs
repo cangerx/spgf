@@ -36,11 +36,16 @@ export async function testCatalog({ db, call, login }) {
     assert.match(preview.rows[1].basePrice, /输入 \$3，输出 \$6/);
     assert(!JSON.stringify(preview).includes('sk-demo'));
     const items = preview.rows.map(({ modelKey, type, priceType }) => ({ modelKey, type, priceType, price: 2.25 }));
+    assert.equal(items[1].priceType, 'per_token');
+    await call(path, { channelId, items }, 400);
+    items[1].outputPrice = 5;
     await call(path, { channelId, items: [{ ...items[0], price: -1 }] }, 400);
     await call(path, { channelId, items: [...items, { ...items[0], modelKey: 'unavailable' }] }, 409);
     assert.equal(await db.model.count({ where: { modelKey: 'test-video' } }), 0);
     assert.equal((await call(path, { channelId, items })).count, 2);
     await call(path, { channelId, items }, 409);
+    const text = await db.model.findUniqueOrThrow({ where: { modelKey: 'test-text' } });
+    assert.equal(String(text.outputPrice), '5');
     const saved = await db.model.findUniqueOrThrow({ where: { modelKey: 'test-video' }, include: { channels: true } });
     assert.equal(saved.status, 0);
     assert.equal(saved.description, '样例');

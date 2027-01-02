@@ -122,6 +122,7 @@ async function attemptSubmission(channel, path, req, risk) {
 
 async function readChat(up, res) {
   const decoder = new TextDecoder();
+  let usage;
   let pending = '',
     complete = false,
     failed = false;
@@ -136,6 +137,7 @@ async function readChat(up, res) {
     try {
       const data = JSON.parse(text);
       if (data.error) failed = true;
+      if (data.usage) usage = data.usage;
       if (data.choices?.some((c) => c.finish_reason)) complete = true;
     } catch {
       /* SSE comments */
@@ -149,7 +151,7 @@ async function readChat(up, res) {
     lines.forEach(inspect);
   }
   inspect(pending);
-  return failed ? 'released' : complete ? 'settled' : 'review';
+  return { usage, state: failed ? 'released' : complete ? 'settled' : 'review' };
 }
 export default function registerGatewayRoutes(app, { prisma, userAuth }) {
   const reviewFor = (taskId) => prisma.contentReview.findUnique({
@@ -237,14 +239,14 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
           kind === 'chat' &&
           up.headers.get('content-type')?.includes('text/event-stream')
         ) {
-          const state = await readChat(up, res);
+          const { state, usage } = await readChat(up, res);
           await finish(
             prisma,
             task.id,
             state,
             state === 'review'
               ? { status: 'unknown', error: '未收到流结束标志' }
-              : {}
+              : {}, undefined, [], usage
           );
           return res.end();
         }
@@ -273,7 +275,7 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
             status: data?.error ? 'failed' : 'unknown',
             error: '未收到有效结果',
           }),
-        }, undefined, images);
+        }, undefined, images, data?.usage);
         if (kind === 'image') {
           if (state !== 'settled' && task.quote.reviewMode === 'pre')
             return res.status(502).json({ id: task.id, message: '未收到有效结果' });

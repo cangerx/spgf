@@ -1,6 +1,7 @@
 import {
   ModalForm,
   PageContainer,
+  ProFormDigit,
   ProFormText,
   ProFormTextArea,
   ProTable,
@@ -12,8 +13,8 @@ import { useRef, useState } from 'react';
 import { Link, request, useLocation } from '@umijs/max';
 import { API_BASE } from '@/services/ant-design-pro/api';
 
+import { money } from './money';
 const base = `${API_BASE}/api/admin/finance`;
-const money = (v: string) => `¥${Number(v).toFixed(4)}`;
 type Account = {
   id: string;
   username?: string;
@@ -64,6 +65,7 @@ function Records({
     id: string;
     state: string;
     reserved: string;
+    quote: { priceType: string; inputTokens?: number; outputTokens?: number };
   }>();
   const columns: ProColumns<RecordRow>[] =
     view === 'usage'
@@ -89,28 +91,34 @@ function Records({
             },
           },
           {
-            title: '视频计费时长',
+            title: '计费用量',
             search: false,
             render: (_, { quote: q }: any) =>
-              q.referenceSeconds != null
-                ? `生成 ${q.generatedSeconds} 秒 + 参考 ${q.referenceSeconds} 秒 = ${q.units} 秒`
-                : '—',
+              q.priceType === 'per_token'
+                ? q.inputTokens != null
+                  ? `输入 ${q.inputTokens} · 输出 ${q.outputTokens} Token`
+                  : '暂无 Token 用量'
+                : q.referenceSeconds != null
+                  ? `生成 ${q.generatedSeconds} 秒 + 参考 ${q.referenceSeconds} 秒 = ${q.units} 秒`
+                  : '—',
           },
           {
             title: '单价 × 用量 × 折扣',
             search: false,
             render: (_, r: any) =>
-              `${
-                r.quote.priceSource === 'reference_video' ? '参考价 ' : ''
-              }${money(r.quote.price)} × ${r.quote.units}${
-                (
-                  {
-                    per_run: '次',
-                    per_image: '张',
-                    per_second: '秒',
-                  } as Record<string, string>
-                )[r.quote.priceType]
-              } × ${r.quote.discount}`,
+              r.quote.priceType === 'per_token'
+                ? `每百万 Token 输入 ¥${r.quote.price} · 输出 ¥${r.quote.outputPrice} × 折扣 ${r.quote.discount}`
+                : `${
+                    r.quote.priceSource === 'reference_video' ? '参考价 ' : ''
+                  }${money(r.quote.price)} × ${r.quote.units}${
+                    (
+                      {
+                        per_run: '次',
+                        per_image: '张',
+                        per_second: '秒',
+                      } as Record<string, string>
+                    )[r.quote.priceType]
+                  } × ${r.quote.discount}`,
           },
           {
             title: '预占',
@@ -356,6 +364,8 @@ function Records({
                   id: review.id,
                   state: review.state,
                   reason: values.reason,
+                  inputTokens: values.inputTokens,
+                  outputTokens: values.outputTokens,
                 },
                 skipErrorHandler: true,
               });
@@ -369,6 +379,30 @@ function Records({
           }}
         >
           <p style={{ overflowWrap: 'anywhere' }}>{review.id}</p>
+          {review.state === 'settled' &&
+            review.quote.priceType === 'per_token' && (
+              <>
+                <p>请按上游账单填写实际用量，按任务提交时的价格和折扣结算。</p>
+                <ProFormDigit
+                  name="inputTokens"
+                  label="输入 Token"
+                  min={0}
+                  max={1000000000}
+                  initialValue={review.quote.inputTokens}
+                  fieldProps={{ precision: 0 }}
+                  rules={[{ required: true }]}
+                />
+                <ProFormDigit
+                  name="outputTokens"
+                  label="输出 Token"
+                  min={0}
+                  max={1000000000}
+                  initialValue={review.quote.outputTokens}
+                  fieldProps={{ precision: 0 }}
+                  rules={[{ required: true }]}
+                />
+              </>
+            )}
           <ProFormTextArea
             name="reason"
             label="上游核对结果"

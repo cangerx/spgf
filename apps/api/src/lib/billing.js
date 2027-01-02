@@ -2,6 +2,7 @@ import { autoReview, enqueueReview } from './moderation.js';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { beijingDayStart } from './risk.js';
+import { tokenAmount, tokenBudget, tokenUsage } from './token-pricing.js';
 const D = Prisma.Decimal;
 export function check(ok, message, status = 400) {
   if (!ok) throw Object.assign(new Error(message), { billing: true, status });
@@ -38,6 +39,10 @@ export function catalogPrice(model, discount) {
     priceType: model.priceType,
     price: model.price.times(discount).toNumber(),
     listPrice: model.price.toNumber(),
+    ...(model.priceType === 'per_token' && {
+      outputPrice: model.outputPrice.times(discount).toNumber(),
+      listOutputPrice: model.outputPrice.toNumber(),
+    }),
     billReferenceVideo: reference,
     referenceVideoPrice: reference && model.referenceVideoPrice != null
       ? model.referenceVideoPrice.times(discount).toNumber()
@@ -59,6 +64,7 @@ function channelCost(binding, units, referenceUnits) {
   return {
     channelName: binding.channel.name,
     costRate: rate?.toString() ?? null,
+    outputCost: binding.outputCost?.toString() ?? null,
     costSource: reference ? 'reference_video' : 'standard',
     costUnits: reference ? referenceUnits : units,
   };
@@ -95,6 +101,7 @@ export async function reserve(db, req, model, bindings, kind, risk) {
     model.price.gte(0) &&
       (model.referenceVideoPrice == null || model.referenceVideoPrice.gte(0)) &&
       (model.priceType === 'per_run' ||
+        (kind === 'chat' && model.priceType === 'per_token' && model.outputPrice?.gte(0)) ||
         (kind === 'video' && model.priceType === 'per_second') ||
         (kind === 'image' && model.priceType === 'per_image')),
     '模型计价配置无效'
@@ -136,6 +143,12 @@ export async function reserve(db, req, model, bindings, kind, risk) {
     check(meta.count <= 100, '图片数量超限');
   }
   let units = model.priceType === 'per_run' ? 1 : meta.seconds ?? meta.count;
+  const token = model.priceType === 'per_token';
+  const budget = token && tokenBudget(body);
+  if (token) {
+    check(budget && !req.files?.length, '请使用 JSON 并填写有效的输出 Token 上限和数量');
+    units = null;
+  }
   let breakdown, referenceUnits;
   const [binding] = bindings;
   if (
@@ -214,6 +227,7 @@ export async function reserve(db, req, model, bindings, kind, risk) {
         breakdown && model.referenceVideoPrice != null
           ? 'reference_video'
           : 'standard',
+      ...(token && { budget, outputPrice: model.outputPrice.toString() }),
       priceType: model.priceType,
       units,
       group,
@@ -223,7 +237,9 @@ export async function reserve(db, req, model, bindings, kind, risk) {
       new D(quote.discount).gt(0) && new D(quote.discount).lte(1),
       '会员折扣无效'
     );
-    const reserved = total(quote, units),
+    const reserved = token
+      ? tokenAmount(quote.price, quote.outputPrice, budget, discount)
+      : total(quote, units),
       balanceAfter = (await sum(tx, userId)).minus(reserved);
     check(balanceAfter.gte(0), '可用余额不足', 402);
     const task = await tx.generationTask.create({
@@ -256,7 +272,7 @@ export async function reserve(db, req, model, bindings, kind, risk) {
   });
 }
 // 预占已经抵减可用余额。结算仅退还差额，不再次扣款。
-export async function finish(db, id, state, patch = {}, reviewer, images = []) {
+export async function finish(db, id, state, patch = {}, reviewer, images = [], usage) {
   let review;
   const saved = await db.$transaction(async (tx) => {
     const where = { id };
@@ -280,15 +296,34 @@ export async function finish(db, id, state, patch = {}, reviewer, images = []) {
       quote.priceType === 'per_image'
         ? Math.min(quote.units, patch.meta?.count ?? quote.units)
         : quote.units;
-    const charged = ok ? total(quote, units) : new D(0);
+    const token = quote.priceType === 'per_token';
+    const counts = token && ok ? tokenUsage(usage) : null;
+    if (token && ok && !counts) {
+      check(!reviewer, '请填写有效的输入和输出 Token 数量');
+      return tx.generationTask.update({
+        where, data: { billingState: 'review', status: 'unknown', error: '上游缺少有效的 Token 用量' },
+      });
+    }
+    const charged = !ok ? new D(0) : counts
+      ? tokenAmount(quote.price, quote.outputPrice, counts, quote.discount)
+      : total(quote, units);
+    if (counts) {
+      patch = { ...patch, quote: { ...quote, ...counts }, error: null };
+    }
     if (ok && ['image', 'video'].includes(task.kind)) {
       const url = patch.upstreamUrl ?? task.upstreamUrl;
       const items = task.kind === 'image' ? images : url ? [{ url }] : [];
       review = await enqueueReview(tx, task, items);
     }
     const amount = reserved.minus(charged);
-    check(amount.gte(0), '结算超出预占金额', 409);
     const balanceAfter = (await sum(tx, userId)).plus(amount);
+    if (counts && amount.lt(0) && (!reviewer || balanceAfter.lt(0))) {
+      check(!reviewer, '余额不足，无法结算超出预占的部分', 409);
+      return tx.generationTask.update({
+        where, data: { ...patch, billingState: 'review', status: 'unknown', error: 'Token 费用超出预占，请核对上游用量' },
+      });
+    }
+    check(counts || amount.gte(0), '结算超出预占金额', 409);
     await tx.walletEntry.create({
       data: {
         userId,
@@ -298,7 +333,7 @@ export async function finish(db, id, state, patch = {}, reviewer, images = []) {
         balanceAfter,
         adminId: reviewer?.adminId,
         remark: ok
-          ? `${task.modelKey} 实扣 ${charged.toFixed(4)} 元`
+          ? `${task.modelKey} 实扣 ${charged.toFixed()} 元`
           : `${task.modelKey} 解除预占`,
       },
     });
@@ -310,7 +345,7 @@ export async function finish(db, id, state, patch = {}, reviewer, images = []) {
           action: `billing.${state}`,
           targetType: 'generation',
           targetId: id,
-          detail: { reason: reviewer.reason, charged: String(charged) },
+          detail: { reason: reviewer.reason, ...counts, charged: String(charged) },
         },
       });
     return tx.generationTask.update({
@@ -322,7 +357,11 @@ export async function finish(db, id, state, patch = {}, reviewer, images = []) {
         charged,
         settledAt: new Date(),
         estimatedCost:
-          ok && quote.costRate != null
+          counts
+            ? quote.costRate != null && quote.outputCost != null
+              ? tokenAmount(quote.costRate, quote.outputCost, counts)
+              : null
+          : ok && quote.costRate != null
             ? new D(quote.costRate)
                 .times(
                   quote.priceType === 'per_image' ? units : quote.costUnits

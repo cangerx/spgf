@@ -1,8 +1,10 @@
 import { modelCatalog } from '../lib/model-catalog.js';
 
+import { validRate } from '../lib/token-pricing.js';
+
 const rules = {
   video: ['per_run', 'per_second'], image: ['per_run', 'per_image'],
-  llm: ['per_run'], audio: ['per_run'],
+  llm: ['per_token'], audio: ['per_run'],
 };
 
 export default function registerModelImport(app, prisma) {
@@ -14,7 +16,7 @@ export default function registerModelImport(app, prisma) {
     if (items !== undefined && (!Array.isArray(items) || !items.length || items.length > 100 ||
         items.some(i => !i || typeof i.modelKey !== 'string' || !Object.hasOwn(rules, i.type) ||
           !rules[i.type].includes(i.priceType) || typeof i.price !== 'number' ||
-          !/^\d{1,6}(\.\d{1,4})?$/.test(String(i.price))) ||
+          !validRate(i.price) || (i.type === 'llm' && !validRate(i.outputPrice))) ||
         new Set(items.map(i => i.modelKey)).size !== items.length))
       return fail('请选择 1 至 100 个不同模型，并填写有效的计价方式和人民币售价');
     const channel = await prisma.channel.findFirst({
@@ -37,18 +39,19 @@ export default function registerModelImport(app, prisma) {
         const [active] = await tx.$queryRaw`SELECT id FROM channels WHERE id=${channel.id}
           AND status=1 AND type='newapi' AND "baseUrl"=${channel.baseUrl} FOR SHARE`;
         if (!active) throw Object.assign(Error(), { code: 'CHANNEL_CHANGED' });
-        for (const { modelKey, type, priceType, price } of items) {
+        for (const { modelKey, type, priceType, price, outputPrice } of items) {
           const { displayName, description, tags } = rows.get(modelKey);
           await tx.model.create({ data: {
             modelKey, displayName, description, tags, type, priceType, price,
+            ...(type === 'llm' && { outputPrice }),
             status: 0, billReferenceVideo: false,
-            channels: { create: { channelId: channel.id, protocolScript: 'openai-video-json' } },
+            channels: { create: { channelId: channel.id, protocolScript: type === 'llm' ? 'openai-chat' : 'openai-video-json' } },
           } });
         }
         await tx.auditLog.create({ data: {
           adminId: BigInt(req.admin.sub), ip: req.ip, action: 'model.import',
           targetType: 'channel', targetId: channelId,
-          detail: { models: items.map(({ modelKey, price, priceType }) => ({ modelKey, price, priceType })) },
+          detail: { models: items.map(({ modelKey, price, priceType, outputPrice }) => ({ modelKey, price, priceType, outputPrice })) },
         } });
       });
     } catch (e) {

@@ -22,6 +22,7 @@ type Row = {
   type: string;
   priceType: string;
   price?: number | null;
+  outputPrice?: number | null;
   exists: boolean;
   basePrice: string | null;
   snapshotDate: string | null;
@@ -32,11 +33,14 @@ const types = [
   { value: 'llm', label: '文本' },
   { value: 'audio', label: '音频' },
 ];
-const units = (type: string) => [
-  { value: 'per_run', label: '按次' },
-  ...(type === 'video' ? [{ value: 'per_second', label: '按秒' }] : []),
-  ...(type === 'image' ? [{ value: 'per_image', label: '按张' }] : []),
-];
+const units = (type: string) =>
+  type === 'llm'
+    ? [{ value: 'per_token', label: '按 Token' }]
+    : [
+        { value: 'per_run', label: '按次' },
+        ...(type === 'video' ? [{ value: 'per_second', label: '按秒' }] : []),
+        ...(type === 'image' ? [{ value: 'per_image', label: '按张' }] : []),
+      ];
 
 export default function ImportModels({
   channels,
@@ -72,13 +76,19 @@ export default function ImportModels({
   const submit = async (importing: boolean) => {
     const items = rows
       .filter((r) => selected.includes(r.modelKey))
-      .map(({ modelKey, type, priceType, price }) => ({
+      .map(({ modelKey, type, priceType, price, outputPrice }) => ({
         modelKey,
         type,
         priceType,
         price,
+        ...(type === 'llm' && { outputPrice }),
       }));
-    if (importing && items.some((i) => i.price == null)) {
+    if (
+      importing &&
+      items.some(
+        (i) => i.price == null || (i.type === 'llm' && i.outputPrice == null),
+      )
+    ) {
       message.warning('请填写所有已选模型的售价');
       return;
     }
@@ -231,7 +241,8 @@ export default function ImportModels({
                   onChange={(type) =>
                     patch(r.modelKey, {
                       type,
-                      priceType: 'per_run',
+                      priceType: type === 'llm' ? 'per_token' : 'per_run',
+                      outputPrice: null,
                       price: null,
                     })
                   }
@@ -259,6 +270,26 @@ export default function ImportModels({
               render: (_, r) =>
                 r.exists ? (
                   '保留原售价'
+                ) : r.type === 'llm' ? (
+                  <div>
+                    <small>元 / 百万 Token</small>
+                    {(['price', 'outputPrice'] as const).map((field) => (
+                      <InputNumber
+                        key={field}
+                        aria-label={`${r.modelKey} ${field === 'price' ? '输入' : '输出'}售价`}
+                        prefix={field === 'price' ? '输入' : '输出'}
+                        style={{ width: '100%', marginTop: 4 }}
+                        min={0}
+                        max={999999.9999}
+                        precision={4}
+                        disabled={busy}
+                        value={r[field]}
+                        onChange={(value) =>
+                          patch(r.modelKey, { [field]: value })
+                        }
+                      />
+                    ))}
+                  </div>
                 ) : (
                   <InputNumber
                     aria-label={`${r.modelKey} 售价`}
