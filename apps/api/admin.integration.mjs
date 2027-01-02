@@ -17,6 +17,7 @@ const env = {
   DATABASE_URL: url.href,
   JWT_SECRET: randomUUID(),
   PORT: '18197',
+  MODERATION_URL: '',
   PUBLIC_BASE_URL: 'http://127.0.0.1:18197',
   UPLOAD_DIR: await mkdtemp(join(tmpdir(), 'spgf-upload-test-')),
 };
@@ -220,7 +221,9 @@ try {
     await import('./payment.integration.mjs')
   ).testPayment({ db, call, env, password, login });
   await (await import('./storage.integration.mjs')).testStorage({ db, call, env, password, login });
+  await (await import('./moderation.integration.mjs')).testModeration({ db, call, env, password, login });
   await login('finance');
+  await call('moderation/queue', undefined, 403);
   await call('storage/policy', undefined, 403);
   await call('audit-logs', undefined, 403);
   for (const role of ['support', 'operator']) {

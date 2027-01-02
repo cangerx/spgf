@@ -96,6 +96,7 @@ model Model {
   tags         String[] @default([])
   // 参数档位：{ resolutions:["720p"], durations:[6], ratios:["16:9","9:16"] }
   params       Json?
+  reviewMode String @default("post")
   billReferenceVideo Boolean @default(true)
   referenceVideoPrice Decimal? @db.Decimal(10, 4)
   priceType    String   @default("per_run") // per_run|per_second|per_image
@@ -310,4 +311,31 @@ model RechargePlan {
   sort Int @default(0)
   updatedAt DateTime @updatedAt
   @@map("recharge_plans")
+}
+
+model BannedKeyword {
+  id BigInt @id @default(autoincrement())
+  word String @unique
+  enabled Boolean @default(true)
+  createdAt DateTime @default(now())
+  @@map("banned_keywords")
+}
+
+model ContentReview {
+  id BigInt @id @default(autoincrement())
+  taskId String? @unique
+  userId BigInt
+  modelKey String
+  kind String
+  mode String
+  status String @default("pending")
+  result Json?
+  reason String?
+  machine String?
+  reviewerId BigInt?
+  reviewedAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@map("content_reviews")
 }

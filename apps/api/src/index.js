@@ -1,3 +1,4 @@
+import registerModeration from './routes/moderation.js';
 import express from 'express';
 import registerFinance from './routes/finance.js';
 import registerOperations from './routes/operations.js';
@@ -191,6 +192,7 @@ registerSettingRoutes(app, { prisma, auth, requireRole, writeAudit });
 const userAuth = createUserAuth({ prisma, jwtSecret: JWT_SECRET });
 registerStorageRoutes(app, { prisma, auth, requireRole, writeAudit, userAuth });
 registerAuthRoutes(app, { prisma, JWT_SECRET });
+registerModeration(app, { prisma, auth, requireRole, userAuth, writeAudit });
 registerGatewayRoutes(app, { prisma, userAuth });
 registerFinance(app, { prisma, auth, requireRole });
 registerOperations(app, { prisma, auth, requireRole });

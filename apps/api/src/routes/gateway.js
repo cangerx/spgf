@@ -1,3 +1,4 @@
+import { blockPrompt, gateReview } from '../lib/moderation.js';
 import multer from 'multer';
 import {
   pickChannelForModel,
@@ -106,6 +107,9 @@ async function readChat(up, res) {
   return failed ? 'released' : complete ? 'settled' : 'review';
 }
 export default function registerGatewayRoutes(app, { prisma, userAuth }) {
+  const reviewFor = (taskId) => prisma.contentReview.findUnique({
+    where: { taskId }, select: { taskId: true, mode: true, status: true },
+  });
   const optionalUser = (req, res, next) =>
     req.get('authorization') ? userAuth(req, res, next) : next();
   app.get('/v1/models', optionalUser, async (req, res) => {
@@ -157,6 +161,8 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
         const picked = await pickChannelForModel(prisma, req.body.model);
         check(!picked.error, picked.message, 404);
         const { model, channel } = picked;
+        if (await blockPrompt(prisma, req, kind))
+          return res.status(422).json({ code: 'PROMPT_BLOCKED', message: '提示词未通过审核，请修改后重试' });
         task = await reserve(prisma, req, model, channel, kind);
         res.set('X-Task-Id', task.id);
         const up = await submit(channel, path, req);
@@ -195,12 +201,16 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
             return res
               .status(502)
               .json({ message: '上游结果待核对', taskId: task.id });
+          if (gateReview(res, await reviewFor(task.id))) return;
+          if (saved.billingState !== 'settled' && task.quote.reviewMode === 'pre')
+            return res.status(up.status).json({ id: task.id, status: saved.status });
           return res.status(up.status).json(publicVideo(data, task.id));
         }
-        const count =
-          kind === 'image' && Array.isArray(data?.data)
-            ? data.data.filter((i) => i?.url || i?.b64_json).length
-            : 0;
+        const images = kind === 'image' && Array.isArray(data?.data)
+          ? data.data.filter(i => i?.url || i?.b64_json)
+              .map(i => i.url ? { url: i.url } : { b64_json: i.b64_json })
+          : [];
+        const count = images.length;
         const valid = kind === 'image' ? count > 0 : !!data?.choices?.length;
         const state = data?.error ? 'released' : valid ? 'settled' : 'review';
         await finish(prisma, task.id, state, {
@@ -209,7 +219,12 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
             status: data?.error ? 'failed' : 'unknown',
             error: '未收到有效结果',
           }),
-        });
+        }, undefined, images);
+        if (kind === 'image') {
+          if (state !== 'settled' && task.quote.reviewMode === 'pre')
+            return res.status(502).json({ id: task.id, message: '未收到有效结果' });
+          if (state === 'settled' && gateReview(res, await reviewFor(task.id))) return;
+        }
         return res.status(state === 'settled' ? up.status : 502).json(data);
       } catch (e) {
         if (task)
@@ -236,6 +251,8 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
     const saved = await videoResult(prisma, task, data);
     if (saved.billingState === 'released')
       return { status: 200, data: { id: task.id, status: 'failed' } };
+    if (task.quote?.reviewMode === 'pre' && saved.billingState !== 'settled')
+      return { status: 200, data: { id: task.id, status: saved.status } };
     return { status: 200, data: publicVideo(data, task.id) };
   }
   for (const content of [false, true])
@@ -247,6 +264,7 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
           where: { id: req.params.id, userId: req.user.id, kind: 'video' },
         });
         if (!task) return res.status(404).json({ message: '任务不存在' });
+        if (gateReview(res, await reviewFor(task.id))) return;
         if (
           task.billingState === 'released' ||
           (task.billingState && !task.upstreamId)
@@ -268,6 +286,7 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
         try {
           if (!content) {
             const result = await refresh(task, channel);
+            if (gateReview(res, await reviewFor(task.id))) return;
             return res.status(result.status).json(result.data);
           }
           if (task.billingState && task.billingState !== 'settled')

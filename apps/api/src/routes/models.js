@@ -15,6 +15,7 @@ const fmt = (m) => ({
   price: Number(m.price),
   status: m.status,
   visibleGroups: m.visibleGroups,
+  reviewMode: m.reviewMode,
   isHot: m.isHot,
   hotSort: m.hotSort,
   hotBadge: m.hotBadge,
@@ -89,6 +90,7 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
     }
     if (body.tags !== undefined) d.tags = Array.isArray(body.tags) ? body.tags : [];
     if (body.params !== undefined) d.params = body.params;
+    if (body.reviewMode !== undefined) d.reviewMode = body.reviewMode;
     if (body.priceType !== undefined) d.priceType = body.priceType;
     if (typeof body.billReferenceVideo === 'boolean') d.billReferenceVideo = body.billReferenceVideo;
     if (body.referenceVideoPrice !== undefined) d.referenceVideoPrice = body.referenceVideoPrice;
@@ -102,6 +104,8 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
 
   app.post('/api/admin/models', auth, requireRole('superadmin', 'operator'), async (req, res) => {
     const body = req.body || {};
+    if (body.reviewMode !== undefined && !['pre', 'post'].includes(body.reviewMode))
+      return res.status(400).json({ code: 'BAD_REQUEST', message: '审核模式无效' });
     if (!(await validGroups(body.visibleGroups))) {
       return res.status(400).json({ code: 'BAD_REQUEST', message: '请单选公开，或选择有效的会员等级' });
     }
@@ -126,6 +130,8 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
   app.put('/api/admin/models/:id', auth, requireRole('superadmin', 'operator'), async (req, res) => {
     const id = BigInt(req.params.id);
     const body = req.body || {};
+    if (body.reviewMode !== undefined && !['pre', 'post'].includes(body.reviewMode))
+      return res.status(400).json({ code: 'BAD_REQUEST', message: '审核模式无效' });
     if (!(await validGroups(body.visibleGroups))) {
       return res.status(400).json({ code: 'BAD_REQUEST', message: '请单选公开，或选择有效的会员等级' });
     }

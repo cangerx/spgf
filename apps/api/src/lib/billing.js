@@ -1,3 +1,4 @@
+import { autoReview, enqueueReview } from './moderation.js';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 const D = Prisma.Decimal;
@@ -160,6 +161,7 @@ export async function reserve(db, req, model, channel, kind) {
       referenceUnits != null && binding?.referenceCost != null;
     const costRate = referenceRate ? binding.referenceCost : binding?.unitCost;
     const quote = {
+      reviewMode: model.reviewMode,
       ...breakdown,
       channelName: channel.name,
       costRate: costRate?.toString() ?? null,
@@ -214,8 +216,9 @@ export async function reserve(db, req, model, channel, kind) {
   });
 }
 // 预占已经抵减可用余额。结算仅退还差额，不再次扣款。
-export async function finish(db, id, state, patch = {}, reviewer) {
-  return db.$transaction(async (tx) => {
+export async function finish(db, id, state, patch = {}, reviewer, images = []) {
+  let review;
+  const saved = await db.$transaction(async (tx) => {
     const where = { id };
     await tx.$queryRaw`SELECT id FROM generation_tasks WHERE id=${id} FOR UPDATE`;
     const task = await tx.generationTask.findUniqueOrThrow({ where });
@@ -238,6 +241,11 @@ export async function finish(db, id, state, patch = {}, reviewer) {
         ? Math.min(quote.units, patch.meta?.count ?? quote.units)
         : quote.units;
     const charged = ok ? total(quote, units) : new D(0);
+    if (ok && ['image', 'video'].includes(task.kind)) {
+      const url = patch.upstreamUrl ?? task.upstreamUrl;
+      const items = task.kind === 'image' ? images : url ? [{ url }] : [];
+      review = await enqueueReview(tx, task, items);
+    }
     const amount = reserved.minus(charged);
     check(amount.gte(0), '结算超出预占金额', 409);
     const balanceAfter = (await sum(tx, userId)).plus(amount);
@@ -284,4 +292,8 @@ export async function finish(db, id, state, patch = {}, reviewer) {
       },
     });
   });
+  if (review) {
+    void autoReview(db, review).catch(() => console.error('机审结果保存失败', id));
+  }
+  return saved;
 }
