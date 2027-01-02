@@ -10,6 +10,7 @@ const fmt = (m) => ({
   tags: m.tags,
   params: m.params,
   priceType: m.priceType,
+  referenceVideoPrice: m.referenceVideoPrice == null ? null : Number(m.referenceVideoPrice),
   billReferenceVideo: m.type === 'video' && m.priceType === 'per_second' && m.billReferenceVideo,
   price: Number(m.price),
   status: m.status,
@@ -79,6 +80,7 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
     if (body.params !== undefined) d.params = body.params;
     if (body.priceType !== undefined) d.priceType = body.priceType;
     if (typeof body.billReferenceVideo === 'boolean') d.billReferenceVideo = body.billReferenceVideo;
+    if (body.referenceVideoPrice !== undefined) d.referenceVideoPrice = body.referenceVideoPrice;
     if (body.price !== undefined) d.price = Number(body.price);
     if (body.status !== undefined) d.status = Number(body.status);
     if (body.visibleGroups !== undefined) d.visibleGroups = Array.isArray(body.visibleGroups) ? body.visibleGroups : ['all'];
@@ -89,6 +91,10 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
 
   app.post('/api/admin/models', auth, requireRole('superadmin', 'operator'), async (req, res) => {
     const body = req.body || {};
+    const rate = body.referenceVideoPrice;
+    if (rate != null && (!['string', 'number'].includes(typeof rate) || !/^\d{1,6}(\.\d{1,4})?$/.test(String(rate)))) {
+      return res.status(400).json({ code: 'BAD_REQUEST', message: '参考视频单价须为非负数，最多 4 位小数' });
+    }
     if (!body.modelKey || !body.displayName) return res.status(400).json({ code: 'BAD_REQUEST', message: '模型 ID 和显示名必填' });
     if (body.type && !MODEL_TYPES.includes(body.type)) return res.status(400).json({ code: 'BAD_REQUEST', message: '不支持的模型类型' });
     const bindings = parseBindings(body.channels) || [];
@@ -103,6 +109,10 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
   app.put('/api/admin/models/:id', auth, requireRole('superadmin', 'operator'), async (req, res) => {
     const id = BigInt(req.params.id);
     const body = req.body || {};
+    const rate = body.referenceVideoPrice;
+    if (rate != null && (!['string', 'number'].includes(typeof rate) || !/^\d{1,6}(\.\d{1,4})?$/.test(String(rate)))) {
+      return res.status(400).json({ code: 'BAD_REQUEST', message: '参考视频单价须为非负数，最多 4 位小数' });
+    }
     const data = buildData(body);
     const bindings = parseBindings(body.channels);
     // 绑定关系全量替换（先删后建）

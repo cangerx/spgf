@@ -131,6 +131,7 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
         tags: m.tags,
         params: m.params,
         priceType: m.priceType,
+        referenceVideoPrice: m.type === 'video' && m.priceType === 'per_second' && m.billReferenceVideo && m.referenceVideoPrice != null ? Number(m.referenceVideoPrice) : null,
         billReferenceVideo: m.type === 'video' && m.priceType === 'per_second' && m.billReferenceVideo,
         price: Number(m.price),
         visibleGroups: m.visibleGroups,

@@ -194,6 +194,32 @@ export async function testBilling({ db, call, env, password, passwordHash }) {
     const off = await submitRefs(a, b);
     assert.equal(off.status, 200);
     assert.equal(await balance(), '0.28');
+    await db.model.update({
+      where,
+      data: { billReferenceVideo: true, referenceVideoPrice: '0.125' },
+    });
+    await credit('dual-a');
+    await credit('dual-b');
+    assert.equal((await submitRefs(a, b)).status, 402);
+    await credit('dual-c');
+    const priced = await submitRefs(a, b);
+    assert.equal(priced.status, 200);
+    const pricedId = (await priced.json()).id;
+    assert.equal(await balance(), '0.28');
+    await db.model.update({ where, data: { referenceVideoPrice: 0 } });
+    await request('videos/' + pricedId);
+    const charged = (await call('finance/usage?taskId=' + pricedId)).rows[0];
+    assert.equal(charged.quote.priceSource, 'reference_video');
+    assert.equal(charged.quote.price, '0.125');
+    assert.equal(charged.charged, '1.5');
+    assert.equal((await submitRefs(a, b)).status, 200);
+    assert.equal(await balance(), '0.28');
+    await credit('dual-d');
+    assert.equal((await video()).status, 200);
+    assert.equal(await balance(), '0.3');
+    console.log(
+      'PASS distinct rates, zero override, insufficient funds, frozen price, standard without video'
+    );
     console.log(
       'PASS reference video 10 + 1.25 + 3.75 = 15, snapshot, disabled, invalid, insufficient'
     );

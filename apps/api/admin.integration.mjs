@@ -74,6 +74,33 @@ try {
   await call('ops/overview', undefined, 401);
   await login('superadmin');
   const root = token;
+  const pricing = {
+    modelKey: 'rate-test',
+    displayName: '双价验证',
+    type: 'video',
+    priceType: 'per_second',
+    price: 0.1,
+    billReferenceVideo: true,
+  };
+  await call('models', { ...pricing, referenceVideoPrice: -1 }, 400);
+  const configured = await call('models', {
+    ...pricing,
+    referenceVideoPrice: 0.125,
+  });
+  assert.equal(configured.referenceVideoPrice, 0.125);
+  const cleared = await fetch(
+    `http://127.0.0.1:${env.PORT}/api/admin/models/${configured.id}`,
+    {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ referenceVideoPrice: null }),
+    }
+  );
+  assert.equal(cleared.status, 200);
+  assert.equal((await cleared.json()).data.referenceVideoPrice, null);
   const self = await call('me');
   const account = {
     username: 'fixture_admin',

@@ -41,6 +41,7 @@ export async function reserve(db, req, model, channel, kind) {
   );
   check(
     model.price.gte(0) &&
+      (model.referenceVideoPrice == null || model.referenceVideoPrice.gte(0)) &&
       (model.priceType === 'per_run' ||
         (kind === 'video' && model.priceType === 'per_second') ||
         (kind === 'image' && model.priceType === 'per_image')),
@@ -132,7 +133,14 @@ export async function reserve(db, req, model, channel, kind) {
     }
     const quote = {
       ...breakdown,
-      price: model.price.toString(),
+      price: (breakdown
+        ? model.referenceVideoPrice ?? model.price
+        : model.price
+      ).toString(),
+      priceSource:
+        breakdown && model.referenceVideoPrice != null
+          ? 'reference_video'
+          : 'standard',
       priceType: model.priceType,
       units,
       group,

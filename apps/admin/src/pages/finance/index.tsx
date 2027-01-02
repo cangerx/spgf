@@ -77,7 +77,7 @@ export default function Finance() {
             title: '单价 × 用量 × 折扣',
             search: false,
             render: (_, r: any) =>
-              `${money(r.quote.price)} × ${r.quote.units}${
+              `${r.quote.priceSource === 'reference_video' ? '参考价 ' : ''}${money(r.quote.price)} × ${r.quote.units}${
                 (
                   {
                     per_run: '次',

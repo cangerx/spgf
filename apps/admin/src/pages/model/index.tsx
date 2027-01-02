@@ -98,6 +98,7 @@ export default function ModelPage() {
       priceType: r.priceType,
       billReferenceVideo: r.billReferenceVideo ?? true,
       price: r.price,
+      referenceVideoPrice: r.referenceVideoPrice ?? null,
       status: r.status,
       isHot: r.isHot,
       hotSort: r.hotSort,
@@ -121,6 +122,7 @@ export default function ModelPage() {
       priceType: 'per_second',
       billReferenceVideo: true,
       price: 0,
+      referenceVideoPrice: null,
       status: 1,
       isHot: false,
       hotSort: 0,
@@ -313,6 +315,8 @@ export default function ModelPage() {
           const { durations, resolutions, ratios, ...rest } = values;
           const data = {
             ...rest,
+            ...(rest.type === 'video' && rest.priceType === 'per_second' && rest.billReferenceVideo
+              ? { referenceVideoPrice: rest.referenceVideoPrice ?? null } : {}),
             params: fromFormParams({ durations, resolutions, ratios }),
             channels: (rest.channels || []).map((c: any, i: number) => ({
               channelId: c.channelId,
@@ -379,7 +383,16 @@ export default function ModelPage() {
         </Row>
         <ProFormDependency name={['type', 'priceType']}>
           {({ type, priceType }) => type === 'video' && priceType === 'per_second' ? (
-            <ProFormSwitch name="billReferenceVideo" label="参考视频计费" extra="按同一单价计费：生成时长 + 全部参考视频实际时长。" />
+            <Row gutter={12}>
+              <Col xs={24} sm={8}><ProFormSwitch name="billReferenceVideo" label="参考视频计费" /></Col>
+              <Col xs={24} sm={16}>
+                <ProFormDependency name={['billReferenceVideo']}>
+                  {({ billReferenceVideo }) => billReferenceVideo ? (
+                    <ProFormDigit name="referenceVideoPrice" label="带参考视频单价（¥/秒）" placeholder="留空沿用普通单价" min={0} max={999999.9999} fieldProps={{ precision: 4 }} extra="按此单价计算生成时长与全部参考视频时长之和。" />
+                  ) : null}
+                </ProFormDependency>
+              </Col>
+            </Row>
           ) : null}
         </ProFormDependency>
         <Row gutter={12}>
