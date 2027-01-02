@@ -278,7 +278,15 @@ function Records({ view }: { view: string }) {
         },
         { title: '用户 ID', dataIndex: 'userId' },
         { title: '模型', dataIndex: 'modelKey' },
-        { title: '渠道', dataIndex: 'channel', search: false },
+        {
+          title: '渠道',
+          dataIndex: 'channel',
+          search: false,
+          render: (_, r) =>
+            r.meta?.failovers?.length
+              ? `${r.channel}（切换 ${r.meta.failovers.length} 次）`
+              : r.channel || '—',
+        },
         { title: '状态', dataIndex: 'status', valueEnum: statuses },
         {
           title: '时长 / 数量',
@@ -327,7 +335,11 @@ function Records({ view }: { view: string }) {
                         : {
                             任务号: r.id,
                             类型: r.kind,
-                            参数: r.meta,
+                            切换记录: r.meta?.failovers?.map(
+                              (item: { from: string; to: string; reason: string }) =>
+                                `${item.from} → ${item.to}（${item.reason}）`
+                            ),
+                            参数: { ...r.meta, failovers: undefined },
                             失败原因: r.error || '—',
                           },
                       null,

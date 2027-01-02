@@ -134,6 +134,12 @@ export default [
         component: './storage',
       },
       {
+        path: '/system/generation',
+        name: '生成风控与渠道策略',
+        icon: 'safety',
+        component: './settings/generation',
+      },
+      {
         path: '/system/admins',
         name: '管理员管理',
         component: './admins',

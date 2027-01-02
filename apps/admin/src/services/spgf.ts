@@ -39,6 +39,17 @@ export const setModelHot = (id: string, data: any) =>
 export const getSettings = () => request<any>('/api/admin/settings', opts({ method: 'GET' }));
 export const updateSettings = (data: any) =>
   request<any>('/api/admin/settings', opts({ method: 'PUT', data }));
+export type GenerationRisk = {
+  dailyLimit: number;
+  concurrentLimit: number;
+  maxVideoSeconds: number;
+  submitTimeoutSeconds: number;
+  failoverEnabled: boolean;
+};
+export const getGenerationRisk = () =>
+  request<{ data: GenerationRisk }>('/api/admin/settings/generation', opts({ method: 'GET' }));
+export const updateGenerationRisk = (data: GenerationRisk) =>
+  request<{ data: GenerationRisk }>('/api/admin/settings/generation', opts({ method: 'PUT', data }));
 
 // ---------- 用户管理 ----------
 export const listUsers = (params: any) =>

@@ -11,6 +11,7 @@ export default {
   'menu.系统设置.操作日志': 'Audit logs',
   'menu.系统设置.基础信息设置': 'Site settings',
   'menu.系统设置.对象存储': 'Object storage',
+  'menu.系统设置.生成风控与渠道策略': 'Generation risk & routing',
   'menu.财务管理': 'Finance',
   'menu.财务管理.账户与流水': 'Accounts & Ledger',
   'menu.用户运营': 'Users',
