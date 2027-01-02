@@ -1,0 +1,41 @@
+.add {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 20px;
+  padding: 20px 24px;
+  background: white;
+  border: 1px solid #e1e9f7;
+  border-radius: 12px;
+  margin-bottom: 16px;
+}
+.add > div {
+  flex: 1 1 360px;
+}
+.add h3 {
+  margin: 0;
+  font-size: 16px;
+  color: #192942;
+}
+.add p {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #65768e;
+}
+.add form {
+  flex: 1 1 360px;
+  display: flex;
+  gap: 10px;
+}
+.add input {
+  min-width: 0;
+}
+@media (max-width: 520px) {
+  .add {
+    padding: 16px;
+    gap: 14px;
+  }
+  .add form {
+    flex-direction: column;
+  }
+}

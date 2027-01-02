@@ -1,3 +1,6 @@
+import { PlusOutlined } from '@ant-design/icons';
+import { useSearchParams } from '@umijs/max';
+import styles from './keywords.css';
 import {
   PageContainer,
   ProTable,
@@ -82,6 +85,8 @@ export default function Moderation() {
   const { message } = App.useApp();
   const queue = useRef<ActionType | undefined>(undefined);
   const keywords = useRef<ActionType | undefined>(undefined);
+  const [params, setParams] = useSearchParams();
+  const [adding, setAdding] = useState(false);
   const [word, setWord] = useState('');
   const [detail, setDetail] = useState<Review>();
   const [reason, setReason] = useState('');
@@ -90,12 +95,26 @@ export default function Moderation() {
   const report = (err: any) =>
     message.error(err?.response?.data?.message || '操作失败，请刷新后重试');
   async function changeWord(path: string, method: string, data?: unknown) {
+    const creating = method === 'POST';
+    if (creating) {
+      if (adding) return;
+      if (!word.trim()) {
+        message.warning('请输入敏感词');
+        return;
+      }
+      setAdding(true);
+    }
     try {
       await reviewApi(path, method, data);
-      if (method === 'POST') setWord('');
-      keywords.current?.reload();
+      if (creating) {
+        setWord('');
+        message.success('敏感词已添加并启用');
+      }
+      await keywords.current?.reload(creating);
     } catch (e) {
       report(e);
+    } finally {
+      if (creating) setAdding(false);
     }
   }
   async function inspect(row: Review) {
@@ -175,6 +194,8 @@ export default function Moderation() {
   return (
     <PageContainer title="内容审核">
       <Tabs
+        activeKey={params.get('tab') === 'keywords' ? 'keywords' : 'queue'}
+        onChange={(tab) => setParams(tab === 'keywords' ? { tab } : {})}
         items={[
           {
             key: 'queue',
@@ -207,68 +228,87 @@ export default function Moderation() {
             key: 'keywords',
             label: '敏感词管理',
             children: (
-              <ProTable<Keyword>
-                rowKey="id"
-                search={false}
-                actionRef={keywords}
-                headerTitle="命中后在扣费前拦截"
-                toolBarRender={() => [
-                  <Space key="add">
+              <div>
+                <section className={styles.add}>
+                  <div>
+                    <h3>添加敏感词</h3>
+                    <p>
+                      每次添加一个词。启用后，包含该词的请求会在扣费前被拦截，不区分大小写和全半角。
+                    </p>
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      changeWord('keywords', 'POST', { word: word.trim() });
+                    }}
+                  >
                     <Input
                       aria-label="敏感词"
                       placeholder="输入敏感词"
                       value={word}
+                      disabled={adding}
                       onChange={(e) => setWord(e.target.value)}
                     />
                     <Button
                       type="primary"
-                      disabled={!word.trim()}
-                      onClick={() => changeWord('keywords', 'POST', { word })}
+                      icon={<PlusOutlined />}
+                      htmlType="submit"
+                      loading={adding}
                     >
                       新增敏感词
                     </Button>
-                  </Space>,
-                ]}
-                request={async () => ({
-                  data: await reviewApi<Keyword[]>('keywords'),
-                  success: true,
-                })}
-                columns={[
-                  { title: '敏感词', dataIndex: 'word' },
-                  {
-                    title: '创建时间',
-                    dataIndex: 'createdAt',
-                    valueType: 'dateTime',
-                  },
-                  {
-                    title: '启用',
-                    render: (_, r) => (
-                      <Switch
-                        checked={r.enabled}
-                        onChange={(enabled) =>
-                          changeWord(`keywords/${r.id}`, 'PUT', { enabled })
-                        }
-                      />
-                    ),
-                  },
-                  {
-                    title: '操作',
-                    valueType: 'option',
-                    render: (_, r) => (
-                      <Popconfirm
-                        title="确定删除该敏感词？"
-                        onConfirm={() =>
-                          changeWord(`keywords/${r.id}`, 'DELETE')
-                        }
-                      >
-                        <Button danger type="link">
-                          删除
-                        </Button>
-                      </Popconfirm>
-                    ),
-                  },
-                ]}
-              />
+                  </form>
+                </section>
+                <ProTable<Keyword>
+                  rowKey="id"
+                  search={false}
+                  actionRef={keywords}
+                  headerTitle="敏感词列表"
+                  scroll={{ x: 540 }}
+                  request={async () => ({
+                    data: await reviewApi<Keyword[]>('keywords'),
+                    success: true,
+                  })}
+                  columns={[
+                    { title: '敏感词', dataIndex: 'word', ellipsis: true },
+                    {
+                      title: '创建时间',
+                      width: 184,
+                      dataIndex: 'createdAt',
+                      valueType: 'dateTime',
+                    },
+                    {
+                      title: '启用',
+                      width: 84,
+                      render: (_, r) => (
+                        <Switch
+                          checked={r.enabled}
+                          onChange={(enabled) =>
+                            changeWord(`keywords/${r.id}`, 'PUT', { enabled })
+                          }
+                        />
+                      ),
+                    },
+                    {
+                      title: '操作',
+                      width: 92,
+                      valueType: 'option',
+                      render: (_, r) => (
+                        <Popconfirm
+                          title="确定删除该敏感词？"
+                          onConfirm={() =>
+                            changeWord(`keywords/${r.id}`, 'DELETE')
+                          }
+                        >
+                          <Button danger type="link">
+                            删除
+                          </Button>
+                        </Popconfirm>
+                      ),
+                    },
+                  ]}
+                />
+              </div>
             ),
           },
         ]}

@@ -1,0 +1,138 @@
+.page {
+  container-type: inline-size;
+  color: #192942;
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+}
+.header,
+.heading,
+.page h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.header,
+.heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.page h1,
+.page h2 {
+  color: #192942;
+  font-weight: 650;
+  margin: 0;
+  line-height: 1.45;
+}
+.page h1 {
+  font-size: 24px;
+}
+.page h2 {
+  font-size: 16px;
+}
+.page p,
+.page [class~="ant-form-item-extra"] {
+  margin: 0;
+  color: #65768e;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.header p,
+.page [class~="ant-form-item-extra"] {
+  margin-top: 6px;
+}
+.grid,
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.panel {
+  min-width: 0;
+  background: white;
+  border: 1px solid #e9edf4;
+  border-radius: 14px;
+  padding: 22px 24px;
+  box-shadow: 0 3px 12px #17387006;
+}
+.panel h2 > span {
+  color: #306cff;
+  background: #eef4ff;
+  width: 34px;
+  height: 34px;
+  font-size: 18px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+}
+.panel:nth-child(2) h2 > span {
+  color: #8556e8;
+  background: #f3efff;
+}
+.panel:nth-child(3) h2 > span {
+  color: #078368;
+  background: #e6f8f3;
+}
+.panel:nth-child(4) h2 > span {
+  color: #bf7012;
+  background: #fff4e5;
+}
+.panel [class~="ant-form-item"] {
+  margin-bottom: 16px;
+}
+.panel [class~="ant-form-item"]:last-child,
+.pair [class~="ant-form-item"] {
+  margin-bottom: 0;
+}
+.panel [class~="ant-form-item-label"] > label {
+  color: #34465f;
+  font-weight: 500;
+}
+.panel [class~="ant-input-number-suffix"] {
+  color: #687994;
+}
+.preview {
+  margin-top: 36px;
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: #f6f8fd;
+  line-height: 1.7;
+  color: #64748b;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.preview strong {
+  display: block;
+  margin-bottom: 4px;
+  color: #40546f;
+}
+@container (min-width: 761px) {
+  .panel
+    [class~="ant-form-item"]:not(:last-child)
+    [class~="ant-form-item-extra"] {
+    min-height: 3.4em;
+  }
+}
+@container (max-width: 920px) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+}
+@container (max-width: 760px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .panel {
+    padding: 18px;
+  }
+}
+@media (max-width: 600px) {
+  .page {
+    margin: -12px -24px 0;
+    width: auto;
+  }
+}

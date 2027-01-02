@@ -1,124 +1,126 @@
-import { PageContainer } from '@ant-design/pro-components';
-import { App, Button, Card, Form, InputNumber, Switch } from 'antd';
-import { useEffect, useState } from 'react';
+import {
+  ArrowRightOutlined,
+  ClockCircleOutlined,
+  SafetyOutlined,
+  SwapOutlined,
+  TeamOutlined,
+} from '@ant-design/icons';
+import { Link } from '@umijs/max';
+import { Form, InputNumber, Switch } from 'antd';
 import {
   type GenerationRisk,
   getGenerationRisk,
   updateGenerationRisk,
 } from '@/services/spgf';
+import { Panel, SettingsForm } from '../SettingsForm';
 
-const fields = [
-  [
-    'dailyLimit',
-    '每人每日任务上限',
-    100000,
-    '北京时间零点重置。一次提交多张图计一次，待核对任务占用额度，失败退款后恢复额度。',
-  ],
-  [
-    'concurrentLimit',
-    '每人并发任务上限',
-    1000,
-    '统计正在提交和生成中的任务。待核对任务不占用并发名额。',
-  ],
-  [
-    'maxVideoSeconds',
-    '单个视频最长时长（秒）',
-    86400,
-    '启用后，提交视频必须指定生成时长。参考视频时长不计入上限。',
-  ],
-  [
-    'submitTimeoutSeconds',
-    '每个渠道的提交超时（秒）',
-    3600,
-    '从提交到接收完整响应，包括流式输出。超时后转入待核对，不会自动重提。',
-  ],
-] as const;
+function Limit({
+  name,
+  label,
+  max,
+  unit,
+  hint,
+}: {
+  name: Exclude<keyof GenerationRisk, 'failoverEnabled'>;
+  label: string;
+  max: number;
+  unit: string;
+  hint: string;
+}) {
+  return (
+    <Form.Item
+      name={name}
+      label={label}
+      extra={hint}
+      rules={[
+        {
+          required: true,
+          type: 'integer',
+          min: 0,
+          max,
+          message: `请输入 0 至 ${max} 的整数`,
+        },
+      ]}
+    >
+      <InputNumber
+        min={0}
+        max={max}
+        precision={0}
+        suffix={unit}
+        style={{ width: '100%' }}
+      />
+    </Form.Item>
+  );
+}
 
 export default function GenerationSettingsPage() {
-  const { message } = App.useApp();
-  const [initial, setInitial] = useState<GenerationRisk>();
-  const [failed, setFailed] = useState(false);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    let active = true;
-    getGenerationRisk()
-      .then(({ data }) => {
-        if (active) setInitial(data);
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const save = async (values: GenerationRisk) => {
-    setSaving(true);
-    try {
-      await updateGenerationRisk(values);
-      message.success('已保存生成策略，新提交的任务将使用此配置');
-    } catch {
-      message.error('保存失败，请检查配置后重试');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
-    <PageContainer title="生成风控与渠道策略">
-      <Card
-        title="全站生成策略"
-        style={{ maxWidth: 780 }}
-        loading={!initial && !failed}
+    <SettingsForm<GenerationRisk>
+      title="生成风控与渠道策略"
+      description="数值填 0 表示关闭对应限制。保存后仅影响新提交的任务。"
+      submit="保存策略"
+      load={getGenerationRisk}
+      save={updateGenerationRisk}
+    >
+      <Panel title="用户任务限额" icon={<TeamOutlined />}>
+        <Limit
+          name="dailyLimit"
+          label="每人每日任务上限"
+          max={100000}
+          unit="次 / 天"
+          hint="北京时间零点重置。单次多图计一次，待核对任务占用额度，失败退款后恢复。"
+        />
+        <Limit
+          name="concurrentLimit"
+          label="每人并发任务上限"
+          max={1000}
+          unit="个"
+          hint="仅计算提交中和生成中的任务，待核对任务不占并发名额。"
+        />
+      </Panel>
+      <Panel title="时长与超时" icon={<ClockCircleOutlined />}>
+        <Limit
+          name="maxVideoSeconds"
+          label="单个视频最长时长"
+          max={86400}
+          unit="秒"
+          hint="开启后，提交视频时必须指定生成时长。参考视频的时长不计入上限。"
+        />
+        <Limit
+          name="submitTimeoutSeconds"
+          label="每个渠道的提交超时"
+          max={3600}
+          unit="秒"
+          hint="从提交到收到完整响应，含流式输出。超时转入待核对，不自动重提。"
+        />
+      </Panel>
+      <Panel
+        title="渠道故障切换"
+        icon={<SwapOutlined />}
+        action={
+          <Form.Item name="failoverEnabled" valuePropName="checked" noStyle>
+            <Switch aria-label="启用渠道故障切换" />
+          </Form.Item>
+        }
       >
-        {failed && '无法加载生成策略，请刷新重试。'}
-        {initial && (
-          <Form<GenerationRisk>
-            layout="vertical"
-            initialValues={initial}
-            onFinish={save}
-            disabled={saving}
-          >
-            <p>所有数值填 0 表示关闭对应限制。保存后仅影响新请求。</p>
-            {fields.map(([name, label, max, extra]) => (
-              <Form.Item
-                key={name}
-                name={name}
-                label={label}
-                extra={extra}
-                rules={[
-                  {
-                    required: true,
-                    type: 'integer',
-                    min: 0,
-                    max,
-                    message: `请输入 0 至 ${max} 的整数`,
-                  },
-                ]}
-              >
-                <InputNumber
-                  min={0}
-                  max={max}
-                  precision={0}
-                  style={{ width: 200 }}
-                />
-              </Form.Item>
-            ))}
-            <Form.Item
-              name="failoverEnabled"
-              label="启用渠道故障切换"
-              valuePropName="checked"
-              extra="遇到明确的 429 限流或连接未建立时，按优先级尝试协议相同的备用渠道。受理状态不明时停止切换。"
-            >
-              <Switch />
-            </Form.Item>
-            <Button type="primary" htmlType="submit" loading={saving}>
-              保存策略
-            </Button>
-          </Form>
-        )}
-      </Card>
-    </PageContainer>
+        <p>
+          仅在遇到 429
+          限流或连接未建立时，按优先级尝试相同协议的备用渠道。上游受理状态不明时停止切换。
+        </p>
+      </Panel>
+      <Panel
+        title="敏感词拦截"
+        icon={<SafetyOutlined />}
+        action={
+          <Link to="/model-center/moderation?tab=keywords">
+            管理敏感词 <ArrowRightOutlined />
+          </Link>
+        }
+      >
+        <p>
+          图片、视频和对话请求在扣费前检查。命中已启用的敏感词会拦截提交，并在审核队列中记录命中词。
+        </p>
+      </Panel>
+    </SettingsForm>
   );
 }
