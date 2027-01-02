@@ -2,6 +2,7 @@ export default {
   'menu.运营概览': 'Overview',
   'menu.用户运营.用户管理': 'Users',
   'menu.用户运营.会员等级': 'Membership tiers',
+  'menu.模型中心.内容审核': 'Content review',
   'menu.模型中心.生成任务': 'Generation tasks',
   'menu.模型中心.渠道管理': 'Channels',
   'menu.模型中心.模型管理': 'Models',

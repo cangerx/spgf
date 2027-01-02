@@ -83,6 +83,12 @@ export default [
         component: './channel',
       },
       {
+        path: '/model-center/moderation',
+        name: '内容审核',
+        component: './moderation',
+        access: 'canOperate',
+      },
+      {
         path: '/model-center/tasks',
         name: '生成任务',
         component: './operations',

@@ -107,6 +107,7 @@ export default function ModelPage() {
       description: r.description,
       tags: r.tags || [],
       visibleGroups: r.visibleGroups,
+      reviewMode: r.reviewMode,
       priceType: r.priceType,
       billReferenceVideo: r.billReferenceVideo ?? true,
       price: r.price,
@@ -135,6 +136,7 @@ export default function ModelPage() {
       type: 'video',
       priceType: 'per_second',
       visibleGroups: ['all'],
+      reviewMode: 'post',
       billReferenceVideo: true,
       price: 0,
       referenceVideoPrice: null,
@@ -400,6 +402,20 @@ export default function ModelPage() {
                 : Promise.resolve() },
           ]}
         />
+        <ProFormDependency name={['type']}>
+          {({ type }) => ['image', 'video'].includes(type) && (
+            <ProFormSelect
+              name="reviewMode"
+              label="生成结果审核"
+              options={[
+                { value: 'post', label: '先发后审' },
+                { value: 'pre', label: '先审后发' },
+              ]}
+              rules={[{ required: true }]}
+              extra="先审后发会暂缓交付，客户端需支持查询审核结果。生成成功时正常结算。"
+            />
+          )}
+        </ProFormDependency>
         <ProFormText name="coverUrl" label="封面图 URL" placeholder="可选" />
         <ProFormTextArea name="description" label="简介" placeholder="可选" />
         <Row gutter={12}>
