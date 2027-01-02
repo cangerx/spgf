@@ -9,10 +9,15 @@ import CanvasProjectPage from "@infinite-canvas/workbench/pages/canvas/project";
 import CreatePage from "@infinite-canvas/workbench/pages/create";
 import CreateHistoryPage from "@infinite-canvas/workbench/pages/create/history";
 import HomePage from "@infinite-canvas/workbench/pages/home";
+import LoginPage from "@/pages/login";
 import NotFound from "@infinite-canvas/workbench/pages/not-found";
 import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
 
 export const router = createBrowserRouter([
+    {
+        path: "/login",
+        element: <LoginPage />,
+    },
     {
         element: (
             <UserLayout>

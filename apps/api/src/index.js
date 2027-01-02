@@ -7,6 +7,9 @@ import registerChannelRoutes from './routes/channels.js';
 import registerModelRoutes from './routes/models.js';
 import registerSettingRoutes from './routes/settings.js';
 import registerStorageRoutes from './routes/storage.js';
+import registerAuthRoutes from './routes/auth.js';
+import registerGatewayRoutes from './routes/gateway.js';
+import { createUserAuth } from './lib/gateway.js';
 import { UPLOAD_ROOT } from './lib/storage.js';
 
 const prisma = new PrismaClient();
@@ -145,6 +148,9 @@ registerChannelRoutes(app, { prisma, auth, requireRole, writeAudit });
 registerModelRoutes(app, { prisma, auth, requireRole, writeAudit });
 registerSettingRoutes(app, { prisma, auth, requireRole, writeAudit });
 registerStorageRoutes(app, { prisma, auth, requireRole, writeAudit });
+const userAuth = createUserAuth({ prisma, jwtSecret: JWT_SECRET });
+registerAuthRoutes(app, { prisma, JWT_SECRET });
+registerGatewayRoutes(app, { prisma, userAuth });
 
 // 过期上传清理（参考图默认 7 天；每 30 分钟扫一次）
 const sweepExpiredUploads = async () => {

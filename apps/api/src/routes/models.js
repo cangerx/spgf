@@ -140,28 +140,5 @@ export default function registerModelRoutes(app, { prisma, auth, requireRole, wr
   });
 
   // ---------- 主站：模型广场（公开只读） ----------
-  app.get('/v1/models', async (_req, res) => {
-    const rows = await prisma.model.findMany({
-      where: { status: 1 },
-      orderBy: [{ isHot: 'desc' }, { hotSort: 'desc' }, { id: 'asc' }],
-      include: { channels: { where: { enabled: true, channel: { status: 1 } }, orderBy: { priority: 'asc' }, include: { channel: true } } },
-    });
-    const list = rows.map((m) => ({
-      id: m.modelKey,
-      name: m.displayName,
-      type: m.type,
-      coverUrl: m.coverUrl,
-      description: m.description,
-      tags: m.tags,
-      params: m.params,
-      priceType: m.priceType,
-      price: Number(m.price),
-      visibleGroups: m.visibleGroups,
-      isHot: m.isHot,
-      hotSort: m.hotSort,
-      hotBadge: m.hotBadge,
-      available: m.channels.length > 0, // 有可用渠道才真正可调用
-    }));
-    res.json({ code: 0, data: { hot: list.filter((m) => m.isHot && m.available), all: list } });
-  });
+
 }

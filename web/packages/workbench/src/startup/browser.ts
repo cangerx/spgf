@@ -27,6 +27,8 @@ export async function startBrowser() {
     initializeChannels(createBrowserChannels());
     const { loadChannelConfig } = await import("../stores/use-config-store");
     await loadChannelConfig();
+    // 平台模型目录注入（视频工坊网关渠道）
+    void import("../services/platform").then((m) => m.syncPlatformChannel());
     initializeModels(createBrowserModels());
     const { createBrowserPlugins } = await import("../services/plugins/browser");
     initializePlugins(createBrowserPlugins());
