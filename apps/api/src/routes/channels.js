@@ -1,3 +1,4 @@
+import { balanceView, intervals, refreshBalance } from '../lib/channel-balance.js';
 import { channelStats, monitorKey, checkChannel } from '../lib/channel-monitor.js';
 import { encryptSecret, decryptSecret, maskKey } from '../lib/secrets.js';
 
@@ -51,6 +52,43 @@ export default function registerChannelRoutes(app, { prisma, auth, requireRole, 
     res.json({ code: 0, data: rows });
   });
 
+  app.get('/api/admin/channels/balances', async (_req, res) => {
+    const rows = await prisma.channel.findMany({
+      where: { type: 'newapi' }, orderBy: { id: 'desc' },
+      select: { id: true, name: true, status: true, balance: true },
+    });
+    res.json({ code: 0, data: rows.map(balanceView) });
+  });
+
+  app.route('/api/admin/channels/:id/balance')
+    .all(async (req, res, next) => {
+      if (!/^[1-9]\d{0,17}$/.test(req.params.id)) return res.status(400).json({ message: '渠道编号无效' });
+      const channel = await prisma.channel.findUnique({ where: { id: BigInt(req.params.id) } });
+      if (!channel) return res.status(404).json({ message: '渠道不存在' });
+      if (channel.type !== 'newapi') return res.status(400).json({ message: '仅支持 New API 渠道' });
+      req.channel = channel;
+      next();
+    })
+    .put(async (req, res) => {
+      const { minutes, threshold } = req.body ?? {};
+      if (!intervals.includes(minutes) || (threshold !== null &&
+          (!Number.isSafeInteger(threshold) || threshold < 0)))
+        return res.status(400).json({ message: '请检查查询间隔与提醒阈值' });
+      const channelId = req.channel.id;
+      const policy = { minutes, threshold: threshold == null ? null : BigInt(threshold) };
+      const balance = await prisma.channelBalance.upsert({
+        where: { channelId }, create: { channelId, ...policy }, update: policy,
+      });
+      await writeAudit(req, 'channel.balance.policy', 'channel', channelId, { minutes, threshold });
+      res.json({ code: 0, data: balanceView({ ...req.channel, balance }) });
+    })
+    .post(async (req, res) => {
+      if (req.channel.status !== 1) return res.status(409).json({ message: '渠道已停用' });
+      const row = await refreshBalance(prisma, req.channel);
+      if (!row) return res.status(409).json({ message: '渠道已变更，请刷新后重试' });
+      res.json({ code: 0, data: row });
+    });
+
   // 列表
   app.get('/api/admin/channels', auth, async (req, res) => {
     const { current = '1', pageSize = '20', keyword = '' } = req.query;
@@ -103,12 +141,16 @@ export default function registerChannelRoutes(app, { prisma, auth, requireRole, 
     if (remark !== undefined) data.remark = remark;
     if (status !== undefined) data.status = Number(status);
     if (apiKey) data.apiKeyEnc = encryptSecret(apiKey);
-    if (apiKey || baseUrl !== undefined) {
-      const current = await prisma.channel.findUnique({ where: { id }, select: { baseUrl: true } });
-      if (apiKey || baseUrl !== current?.baseUrl)
+    const c = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM channels WHERE id = ${id} FOR UPDATE`;
+      const current = await tx.channel.findUniqueOrThrow({ where: { id } });
+      if (apiKey || (baseUrl !== undefined && baseUrl !== current.baseUrl) ||
+          (type !== undefined && type !== current.type)) {
         Object.assign(data, { lastTestAt: null, lastTestOk: null, lastTestMsg: null });
-    }
-    const c = await prisma.channel.update({ where: { id }, data });
+        await tx.channelBalance.deleteMany({ where: { channelId: id } });
+      }
+      return tx.channel.update({ where: { id }, data });
+    });
     await writeAudit(req, 'channel.update', 'channel', id, { name: c.name });
     res.json({ code: 0, data: fmt(c) });
   });

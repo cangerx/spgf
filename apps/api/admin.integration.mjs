@@ -12,6 +12,8 @@ const url = new URL(process.env.DATABASE_URL);
 assert(['localhost', '127.0.0.1'].includes(url.hostname));
 const schema = 'admin_test_' + randomUUID().replaceAll('-', '');
 url.searchParams.set('schema', schema);
+// 让测试进程中的定时任务和隔离 API 使用同一个临时渠道密钥。
+process.env.CHANNEL_KEY_SECRET = randomUUID();
 const env = {
   ...process.env,
   DATABASE_URL: url.href,
@@ -224,6 +226,7 @@ try {
   await (await import('./moderation.integration.mjs')).testModeration({ db, call, env, password, login });
   await (await import('./risk.integration.mjs')).testRisk({ db, call, env, password, passwordHash, login });
   await (await import('./monitor.integration.mjs')).testMonitoring({ db, call, login });
+  await (await import('./balance.integration.mjs')).testBalance({ db, call, login });
   await login('finance');
   await call('moderation/queue', undefined, 403);
   await call('storage/policy', undefined, 403);

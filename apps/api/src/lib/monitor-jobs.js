@@ -1,3 +1,4 @@
+import { monitorBalances } from './channel-balance.js';
 import { monitorChannels } from './channel-monitor.js';
 import { financeReport } from './finance-report.js';
 
@@ -30,7 +31,7 @@ export async function reconcileYesterday(db, now = new Date()) {
 }
 
 export function startMonitoring(db) {
-  for (const job of [monitorChannels, reconcileYesterday]) {
+  for (const job of [monitorChannels, monitorBalances, reconcileYesterday]) {
     let running = false;
     setInterval(async () => {
       if (running) return;

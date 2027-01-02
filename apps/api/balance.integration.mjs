@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { monitorBalances } from './src/lib/channel-balance.js';
+
+export async function testBalance({ db, call, login }) {
+  const list = 'channels/balances';
+  for (const role of ['finance', 'support']) {
+    await login(role);
+    await call(list, undefined, 403);
+    await call('channels/1/balance', {}, 403, 'PUT');
+    await call('channels/1/balance', {}, 403);
+  }
+  await login('operator');
+  const key = 'sk-balance-fixture';
+  let hits = 0;
+  let status = 200;
+  let data = {
+    total_available: 10, total_used: 90, unlimited_quota: false,
+    user_quota: { total_available: 8, total_used: 222 }, expires_at: 0,
+  };
+  const mock = createServer((req, res) => {
+    hits++;
+    if (req.url !== '/api/usage/token/' || req.headers.authorization !== 'Bearer ' + key)
+      return res.writeHead(401).end();
+    res.writeHead(status).end(JSON.stringify({ code: true, message: key, data }));
+  });
+  mock.listen(0, '127.0.0.1');
+  await once(mock, 'listening');
+  try {
+    const baseUrl = 'http://127.0.0.1:' + mock.address().port;
+    const channel = await call('channels', { name: '上游测试', apiKey: key, baseUrl });
+    const other = await call('channels', { name: '其他', apiKey: key, baseUrl, type: 'official' });
+    const path = 'channels/' + channel.id;
+    const endpoint = path + '/balance';
+    const get = async () => (await call(list)).find(row => row.id === channel.id);
+    await call('channels/' + other.id + '/balance', {}, 400);
+    await call('channels/invalid/balance', {}, 400);
+    await call(endpoint, { minutes: 1, threshold: null }, 400, 'PUT');
+    await call(endpoint, { minutes: 5, threshold: -1 }, 400, 'PUT');
+    assert.equal((await get()).minutes, 0);
+    await monitorBalances(db);
+    assert.equal(hits, 0);
+    await call(endpoint, { minutes: 5, threshold: 10 }, 200, 'PUT');
+    await monitorBalances(db);
+    await monitorBalances(db);
+    assert.equal(hits, 1);
+    const first = await get();
+    assert.deepEqual(first.low, ['令牌', '账户']);
+    assert.equal(first.snapshot.accountUsed, 222);
+    assert.equal(first.snapshot.used, 90);
+    assert(!JSON.stringify(first).includes(key));
+    status = 429;
+    const failed = await call(endpoint, {});
+    assert.match(failed.error, /429/);
+    assert.equal(failed.successAt, first.successAt);
+    assert.deepEqual(failed.snapshot, first.snapshot);
+    status = 200;
+    data = { total_available: null };
+    const invalid = await call(endpoint, {});
+    assert(invalid.error);
+    assert.equal(invalid.snapshot.token, 10);
+    data = { total_available: 0, total_used: 4, unlimited_quota: true, expires_at: 1000 };
+    const unlimited = await call(endpoint, {});
+    assert.equal(unlimited.snapshot.token, null);
+    assert.equal(unlimited.snapshot.account, null);
+    assert.equal(unlimited.expired, true);
+    assert.deepEqual(unlimited.low, []);
+    data.user_quota = { total_available: 0, total_used: 100 };
+    assert.deepEqual((await call(endpoint, {})).low, ['账户']);
+    await call(endpoint, { minutes: 5, threshold: null }, 200, 'PUT');
+    assert.deepEqual((await get()).low, []);
+    const before = hits;
+    await call(path, { status: 0 }, 200, 'PUT');
+    await call(endpoint, {}, 409);
+    await monitorBalances(db, new Date(Date.now() + 600000));
+    assert.equal(hits, before);
+    await call(path, { status: 1, apiKey: 'replacement' }, 200, 'PUT');
+    assert.equal((await get()).snapshot, null);
+    assert.equal((await get()).minutes, 0);
+    await login('superadmin');
+    const audit = await call('audit-logs?action=channel.balance.policy');
+    assert.equal(audit.total, 2);
+    assert(!JSON.stringify(audit).includes(key));
+    console.log('PASS balance schedule, thresholds, account scope, stale data, expiry, disabled channels and key rotation');
+  } finally {
+    mock.close();
+  }
+}

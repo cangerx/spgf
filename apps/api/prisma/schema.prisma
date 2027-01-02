@@ -81,6 +81,7 @@ model Channel {
   updatedAt    DateTime @updatedAt
 
   modelChannels ModelChannel[]
+  balance       ChannelBalance?
 
   @@map("channels")
 }
@@ -361,4 +362,17 @@ model DailyReconciliation {
   channels  Json
 
   @@map("daily_reconciliations")
+}
+
+model ChannelBalance {
+  channelId BigInt @id
+  channel   Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  minutes   Int @default(0)
+  threshold BigInt?
+  checkedAt DateTime?
+  successAt DateTime?
+  error     String?
+  snapshot  Json?
+
+  @@map("channel_balances")
 }
