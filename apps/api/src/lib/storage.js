@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AwsClient } from 'aws4fetch';
@@ -69,9 +70,9 @@ export async function putObject(ch, key, buffer, mime) {
 }
 
 export async function deleteObject(ch, key) {
-  if (!ch || ch.type === 'local') {
+  if (ch.type === 'local') {
     const file = path.join(UPLOAD_ROOT, key);
-    await fs.promises.rm(file, { force: true }).catch(() => {});
+    await fs.promises.rm(file, { force: true });
     return;
   }
   const res = await s3Client(ch).fetch(s3Target(ch, key), { method: 'DELETE' });
@@ -80,25 +81,73 @@ export async function deleteObject(ch, key) {
   }
 }
 
-export async function testStorageChannel(ch) {
-  if (ch.type === 'local') {
+// channelId 为空表示当初写入本地磁盘，不能用当前默认渠道替代。
+export async function originalChannel(db, record) {
+  return record.channelId == null
+    ? { type: 'local' }
+    : db.storageChannel.findUniqueOrThrow({ where: { id: record.channelId } });
+}
+
+export async function removeUpload(db, record) {
+  const channel = await originalChannel(db, record);
+  await deleteObject(channel, record.key);
+  await db.upload.deleteMany({ where: { id: record.id } });
+}
+
+// 每轮沿 ID 向后扫描，避免持续失败的旧记录占满整批。
+let lastScannedId = 0n;
+export async function sweepExpiredUploads(db) {
+  const expired = await db.upload.findMany({
+    where: { expiresAt: { lte: new Date() }, id: { gt: lastScannedId } },
+    orderBy: { id: 'asc' },
+    take: 200,
+  });
+  lastScannedId = expired.length === 200 ? expired.at(-1).id : 0n;
+  for (const record of expired) {
     try {
-      await fs.promises.mkdir(path.join(UPLOAD_ROOT, 'references'), { recursive: true });
-      await fs.promises.access(UPLOAD_ROOT, fs.constants.W_OK);
-      return { ok: true, msg: `本地存储可用（${UPLOAD_ROOT}）` };
-    } catch (e) {
-      return { ok: false, msg: `本地目录不可写：${e.message}` };
+      await removeUpload(db, record);
+    } catch (error) {
+      console.error('过期素材清理失败，保留记录', String(record.id), error.message);
     }
   }
-  if (!ch.endpoint || !ch.bucket || !ch.accessKeyId || !ch.secretKeyEnc) {
+}
+
+export async function testStorageChannel(ch) {
+  if (ch.type === 's3' && (!ch.endpoint || !ch.bucket || !ch.accessKeyId || !ch.secretKeyEnc)) {
     return { ok: false, msg: 'Endpoint / Bucket / AccessKey / SecretKey 需填写完整' };
   }
-  const testKey = `_healthcheck_${Date.now()}.txt`;
+  const token = randomUUID();
+  const key = `references/_check_${token}.txt`;
+  let written = false;
+  let result;
   try {
-    await putObject(ch, testKey, Buffer.from('ok'), 'text/plain');
-    await deleteObject(ch, testKey);
-    return { ok: true, msg: 'S3 写入 / 删除测试通过' };
-  } catch (e) {
-    return { ok: false, msg: e.message };
+    const url = await putObject(ch, key, Buffer.from(token), 'text/plain');
+    written = true;
+    if (ch.type === 'local') {
+      const value = await fs.promises.readFile(path.join(UPLOAD_ROOT, key), 'utf8');
+      if (value !== token) throw Error();
+      result = { ok: true, msg: '本地写入、读取与删除通过，未验证外网访问' };
+    } else {
+      const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(20000) });
+      if (!response.ok || !response.body) throw Error();
+      let received = 0;
+      for await (const part of response.body) {
+        if (!Buffer.from(part).equals(Buffer.from(token.slice(received, received + part.length)))) throw Error();
+        received += part.length;
+      }
+      if (received !== token.length) throw Error();
+      result = { ok: true, msg: 'S3 写入、匿名读取与删除通过' };
+    }
+  } catch {
+    result = { ok: false, msg: written ? '读取校验失败，请检查公开域名与读权限' : '写入失败，请检查渠道配置与写权限' };
+  } finally {
+    if (written) {
+      try {
+        await deleteObject(ch, key);
+      } catch {
+        result = { ok: false, msg: `测试文件清理失败，请检查删除权限：${key}` };
+      }
+    }
   }
+  return result;
 }

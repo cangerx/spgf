@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import probe from '@ffprobe-installer/ffprobe';
 import { Prisma } from '@prisma/client';
-import { UPLOAD_ROOT, objectUrl } from './storage.js';
+import { UPLOAD_ROOT, objectUrl, originalChannel } from './storage.js';
 const run = promisify(execFile);
 const videoField =
   /^(?:(?:reference|ref|input|source)[_-]?)?videos?(?:[_-]?urls?)?(?:\[\d*\])?$/i;
@@ -57,19 +57,14 @@ async function resolve(db, input, userId) {
   const record = await db.upload.findFirst({
     where: {
       url,
+      uploaderId: userId,
+      purpose: 'references',
+      mime: { startsWith: 'video/' },
       OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
     },
   });
-  if (
-    !record ||
-    record.size > limit ||
-    (record.uploaderId != null && record.uploaderId !== userId) ||
-    !record.channelId
-  )
-    throw Error();
-  const channel = await db.storageChannel.findUniqueOrThrow({
-    where: { id: record.channelId },
-  });
+  if (!record || record.size > limit) throw Error();
+  const channel = await originalChannel(db, record);
   if (objectUrl(channel, record.key) !== url || record.key.includes('..'))
     throw Error();
   if (channel.type === 'local') return readFile(join(UPLOAD_ROOT, record.key));

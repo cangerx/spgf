@@ -13,7 +13,7 @@ import registerStorageRoutes from './routes/storage.js';
 import registerAuthRoutes from './routes/auth.js';
 import registerGatewayRoutes from './routes/gateway.js';
 import { createUserAuth } from './lib/gateway.js';
-import { UPLOAD_ROOT } from './lib/storage.js';
+import { UPLOAD_ROOT, sweepExpiredUploads } from './lib/storage.js';
 
 const prisma = new PrismaClient();
 const app = express();
@@ -188,8 +188,8 @@ app.use('/uploads', express.static(UPLOAD_ROOT, { fallthrough: false, maxAge: '7
 registerChannelRoutes(app, { prisma, auth, requireRole, writeAudit });
 registerModelRoutes(app, { prisma, auth, requireRole, writeAudit });
 registerSettingRoutes(app, { prisma, auth, requireRole, writeAudit });
-registerStorageRoutes(app, { prisma, auth, requireRole, writeAudit });
 const userAuth = createUserAuth({ prisma, jwtSecret: JWT_SECRET });
+registerStorageRoutes(app, { prisma, auth, requireRole, writeAudit, userAuth });
 registerAuthRoutes(app, { prisma, JWT_SECRET });
 registerGatewayRoutes(app, { prisma, userAuth });
 registerFinance(app, { prisma, auth, requireRole });
@@ -197,19 +197,8 @@ registerOperations(app, { prisma, auth, requireRole });
 registerPayments(app, { prisma, auth, requireRole, userAuth, writeAudit });
 
 // 过期上传清理（参考图默认 7 天；每 30 分钟扫一次）
-const sweepExpiredUploads = async () => {
-  try {
-    const expired = await prisma.upload.findMany({ where: { expiresAt: { lt: new Date() } }, take: 200 });
-    for (const rec of expired) {
-      const ch = rec.channelId ? await prisma.storageChannel.findUnique({ where: { id: rec.channelId } }) : null;
-      const { deleteObject } = await import('./lib/storage.js');
-      await deleteObject(ch || { type: 'local' }, rec.key).catch(() => {});
-      await prisma.upload.delete({ where: { id: rec.id } }).catch(() => {});
-    }
-  } catch (e) {
-    console.error('sweep uploads failed', e.message);
-  }
-};
-setInterval(sweepExpiredUploads, 30 * 60 * 1000).unref();
+setInterval(() => {
+  sweepExpiredUploads(prisma).catch((e) => console.error('sweep uploads failed', e.message));
+}, 30 * 60 * 1000).unref();
 
 app.listen(PORT, () => console.log(`spgf-api listening on :${PORT}`));

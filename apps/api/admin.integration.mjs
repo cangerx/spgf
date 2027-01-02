@@ -1,4 +1,7 @@
 // Run from apps/api with node --env-file=.env admin.integration.mjs
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
@@ -14,6 +17,8 @@ const env = {
   DATABASE_URL: url.href,
   JWT_SECRET: randomUUID(),
   PORT: '18197',
+  PUBLIC_BASE_URL: 'http://127.0.0.1:18197',
+  UPLOAD_DIR: await mkdtemp(join(tmpdir(), 'spgf-upload-test-')),
 };
 const db = new PrismaClient({ datasourceUrl: url.href });
 let server;
@@ -214,7 +219,9 @@ try {
   await (
     await import('./payment.integration.mjs')
   ).testPayment({ db, call, env, password, login });
+  await (await import('./storage.integration.mjs')).testStorage({ db, call, env, password, login });
   await login('finance');
+  await call('storage/policy', undefined, 403);
   await call('audit-logs', undefined, 403);
   for (const role of ['support', 'operator']) {
     await login(role);
@@ -237,4 +244,5 @@ try {
   }
   await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
   await db.$disconnect();
+  await rm(env.UPLOAD_DIR, { recursive: true, force: true });
 }
