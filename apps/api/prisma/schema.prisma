@@ -58,6 +58,7 @@ model AdminUser {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
+  sessionVersion Int @default(0)
   auditLogs AuditLog[]
 
   @@map("admin_users")
@@ -179,6 +180,17 @@ model Upload {
 }
 
 // 操作审计日志（后台所有写操作留痕）
+model AdminLoginLog {
+  id BigInt @id @default(autoincrement())
+  username String
+  success Boolean
+  ip String?
+  agent String?
+  createdAt DateTime @default(now())
+  @@index([username, createdAt])
+  @@map("admin_login_logs")
+}
+
 model AuditLog {
   id          BigInt   @id @default(autoincrement())
   adminId     BigInt

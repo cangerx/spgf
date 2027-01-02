@@ -30,7 +30,7 @@ const auth = async (req, res, next) => {
     const claims = jwt.verify(token, JWT_SECRET);
     if (claims.type !== 'admin') throw new Error('admin required');
     const admin = await prisma.adminUser.findUnique({ where: { id: BigInt(claims.sub) } });
-    if (admin?.status !== 1) throw new Error('inactive admin');
+    if (admin?.status !== 1 || (claims.version ?? 0) !== admin.sessionVersion || !adminRoles.includes(admin.role)) throw new Error('inactive admin');
     req.admin = { ...claims, role: admin.role };
     next();
   } catch {
@@ -54,16 +54,22 @@ const writeAudit = async (req, action, targetType, targetId, detail) => {
 // ---------- 健康 ----------
 app.get('/health', (_req, res) => res.json({ ok: true, service: 'spgf-api', time: new Date().toISOString() }));
 
+import registerAdmins, { adminRoles } from './routes/admins.js';
+registerAdmins(app, { prisma, auth, requireRole });
+app.use(['/api/admin/channels','/api/admin/models','/api/admin/settings','/api/admin/storage','/api/admin/uploads'], auth, requireRole('superadmin','operator'));
+
 // ---------- 登录 ----------
 app.post('/api/admin/login', async (req, res) => {
   const { username, password } = req.body || {};
-  if (!username || !password) return res.status(400).json({ code: 'BAD_REQUEST', message: '用户名和密码必填' });
+  if (typeof username !== 'string' || !username || username.length > 100 || typeof password !== 'string' || !password) return res.status(400).json({ code: 'BAD_REQUEST', message: '用户名或密码格式错误' });
   const admin = await prisma.adminUser.findUnique({ where: { username } });
-  if (!admin || admin.status !== 1 || !(await bcrypt.compare(password, admin.passwordHash))) {
+  const success = !!admin && admin.status === 1 && adminRoles.includes(admin.role) && await bcrypt.compare(password, admin.passwordHash);
+  await prisma.adminLoginLog.create({ data: { username, success, ip: req.ip, agent: req.get('user-agent')?.slice(0, 300) } });
+  if (!success) {
     return res.status(401).json({ code: 'BAD_CREDENTIALS', message: '用户名或密码错误' });
   }
   await prisma.adminUser.update({ where: { id: admin.id }, data: { lastLoginAt: new Date() } });
-  const token = jwt.sign({ type: 'admin', sub: admin.id.toString(), username: admin.username, role: admin.role }, JWT_SECRET, { expiresIn: '12h' });
+  const token = jwt.sign({ type: 'admin', version: admin.sessionVersion, sub: admin.id.toString(), username: admin.username, role: admin.role }, JWT_SECRET, { expiresIn: '12h' });
   res.json({ code: 0, data: { token, admin: { id: admin.id.toString(), username: admin.username, displayName: admin.displayName, role: admin.role } } });
 });
 

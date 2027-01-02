@@ -73,6 +73,56 @@ try {
   };
   await call('ops/overview', undefined, 401);
   await login('superadmin');
+  const root = token;
+  const self = await call('me');
+  const account = {
+    username: 'fixture_admin',
+    role: 'support',
+    status: 1,
+    password,
+  };
+  const created = await call('admins', account);
+  assert(!('passwordHash' in created));
+  await call('admins', account, 409);
+  await call('admins', { id: self.id, status: 0, role: 'support' }, 400);
+  await login(account.username);
+  const stale = token;
+  await call('admins', undefined, 403);
+  await call('admins/logins', undefined, 403);
+  await call('channels', undefined, 403);
+  token = root;
+  await call('admins', { id: created.id, role: 'operator', status: 1 });
+  token = stale;
+  await call('me', undefined, 401);
+  await login(account.username);
+  assert.equal((await call('me')).role, 'operator');
+  const previous = token;
+  token = root;
+  const replacement = randomUUID();
+  await call('admins', { id: created.id, password: replacement });
+  token = previous;
+  await call('me', undefined, 401);
+  await call('login', { username: account.username, password }, 401);
+  token = (
+    await call('login', { username: account.username, password: replacement })
+  ).token;
+  await call('me');
+  token = root;
+  await call('admins', { id: created.id, role: 'operator', status: 0 });
+  await call(
+    'login',
+    { username: account.username, password: replacement },
+    401
+  );
+  assert.equal(
+    (await call('admins/logins?username=fixture_admin&success=false')).total,
+    2
+  );
+  assert.equal((await call('admins?status=0')).total, 1);
+  const audit = await call('audit-logs?action=admin.reset_password');
+  assert.equal(audit.total, 1);
+  assert(!JSON.stringify(audit).includes('passwordHash'));
+  console.log('PASS administrator lifecycle, login logs, revocation and audit');
   assert.equal((await call('ops/overview')).success, 1);
   assert.equal(
     (await call(`ops/tasks?userId=${userId}&status=completed`)).total,

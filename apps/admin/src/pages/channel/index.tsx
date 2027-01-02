@@ -31,7 +31,9 @@ const TYPE_LABEL: Record<string, { text: string; color: string }> = {
   custom: { text: '自定义', color: 'default' },
 };
 
+import { useAccess } from '@umijs/max';
 export default function ChannelPage() {
+  const {isSuper} = useAccess();
   const actionRef = useRef<ActionType | undefined>(undefined);
   const { message } = App.useApp();
   const [form] = Form.useForm();
@@ -130,7 +132,7 @@ export default function ChannelPage() {
         >
           编辑
         </Button>,
-        <Popconfirm
+        isSuper && <Popconfirm
           key="del"
           title="确定删除该渠道？"
           onConfirm={async () => {

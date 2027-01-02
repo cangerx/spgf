@@ -66,7 +66,9 @@ const fromFormParams = (v: any) => ({
     .filter(Boolean),
 });
 
+import { useAccess } from '@umijs/max';
 export default function ModelPage() {
+  const {isSuper} = useAccess();
   const actionRef = useRef<ActionType | undefined>(undefined);
   const { message } = App.useApp();
   const [form] = Form.useForm();
@@ -248,7 +250,7 @@ export default function ModelPage() {
         <Button key="edit" type="link" size="small" onClick={() => openEdit(r)}>
           编辑
         </Button>,
-        <Popconfirm
+        isSuper && <Popconfirm
           key="del"
           title="确定删除该模型？"
           onConfirm={async () => {

@@ -23,7 +23,9 @@ import {
 
 const fmtTime = (v?: string) => (v ? new Date(v).toLocaleString('zh-CN', { hour12: false }) : '—');
 
+import { useAccess } from '@umijs/max';
 export default function UsersPage() {
+  const {canOperate,isSuper} = useAccess();
   const actionRef = useRef<ActionType | undefined>(undefined);
   const { message } = App.useApp();
   const [tiers, setTiers] = useState<any[]>([]);
@@ -119,7 +121,7 @@ export default function UsersPage() {
       render: (_, r) => fmtTime(r.lastLoginAt),
     },
     {
-      title: '操作',
+      title: '操作', hideInTable: !canOperate,
       valueType: 'option',
       width: 150,
       render: (_, r) => [
@@ -166,7 +168,7 @@ export default function UsersPage() {
         >
           等级
         </Button>,
-        <Popconfirm
+        isSuper && <Popconfirm
           key="del"
           title={`确定删除用户「${r.nickname || r.username || r.phone || r.id}」？`}
           description="删除后不可恢复"
@@ -207,7 +209,7 @@ export default function UsersPage() {
         }}
         search={{ labelWidth: 'auto', filterType: 'light' }}
         options={{ reload: true, density: false, setting: true }}
-        toolBarRender={() => [
+        toolBarRender={() => !canOperate ? [] : [
           <Button
             key="add"
             type="primary"

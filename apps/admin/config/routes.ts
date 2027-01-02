@@ -70,12 +70,14 @@ export default [
     routes: [
       {
         path: '/model-center/model',
+        access: 'canOperate',
         name: '模型管理',
         icon: 'robot',
         component: './model',
       },
       {
         path: '/model-center/channel',
+        access: 'canOperate',
         name: '渠道管理',
         icon: 'api',
         component: './channel',
@@ -109,6 +111,7 @@ export default [
   },
   {
     path: '/system',
+    access: 'canOperate',
     name: '系统设置',
     icon: 'setting',
     routes: [
@@ -123,6 +126,12 @@ export default [
         name: '对象存储',
         icon: 'cloud',
         component: './storage',
+      },
+      {
+        path: '/system/admins',
+        name: '管理员管理',
+        component: './admins',
+        access: 'isSuper',
       },
       {
         path: '/system/logs',

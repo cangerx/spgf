@@ -49,7 +49,9 @@ const fmtSize = (n?: number) => {
 
 const fmtTime = (v?: string) => (v ? new Date(v).toLocaleString('zh-CN', { hour12: false }) : '-');
 
+import { useAccess } from '@umijs/max';
 export default function StoragePage() {
+  const {isSuper} = useAccess();
   const actionRef = useRef<ActionType | undefined>(undefined);
   const uploadRef = useRef<ActionType | undefined>(undefined);
   const { message, modal } = App.useApp();
@@ -185,7 +187,7 @@ export default function StoragePage() {
               ...(r.isDefault
                 ? []
                 : [{ key: 'default', icon: <StarOutlined />, label: '设为默认' }]),
-              { key: 'del', danger: true, label: '删除' },
+              ...(isSuper ? [{ key: 'del', danger: true, label: '删除' }] : []),
             ],
             onClick: ({ key }) => {
               if (key === 'default') {

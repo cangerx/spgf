@@ -8,6 +8,6 @@ export default function access(
   return {
     isSuper: currentUser?.access === 'superadmin',
     canFinance: ['superadmin', 'finance'].includes(currentUser?.access ?? ''),
-    canAdmin: currentUser && currentUser.access === 'admin',
+    canOperate: ['superadmin', 'operator'].includes(currentUser?.access ?? ''),
   };
 }
