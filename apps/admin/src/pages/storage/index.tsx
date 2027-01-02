@@ -41,7 +41,7 @@ const PURPOSE_LABEL: Record<string, string> = {
 };
 
 const fmtSize = (n?: number) => {
-  if (!n) return '-';
+  if (n == null) return '-';
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(2)} MB`;
@@ -49,6 +49,7 @@ const fmtSize = (n?: number) => {
 
 const fmtTime = (v?: string) => (v ? new Date(v).toLocaleString('zh-CN', { hour12: false }) : '-');
 
+import PolicyPanel from './policy';
 import { useAccess } from '@umijs/max';
 export default function StoragePage() {
   const {isSuper} = useAccess();
@@ -58,6 +59,8 @@ export default function StoragePage() {
   const [form] = Form.useForm();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
+  const [channelNames, setChannelNames] = useState<Record<string, string>>({});
+  const [usage, setUsage] = useState({ count: 0, bytes: 0 });
   const [tab, setTab] = useState('channels');
   const type = Form.useWatch('type', form);
 
@@ -243,6 +246,19 @@ export default function StoragePage() {
       render: (_, r) => r.filename || r.key.split('/').pop(),
     },
     {
+      title: '用户 ID',
+      dataIndex: 'uploaderId',
+      width: 100,
+    },
+    {
+      title: '存储渠道',
+      dataIndex: 'channelId',
+      width: 140,
+      valueType: 'select',
+      valueEnum: { local: '本地默认', ...channelNames },
+      render: (_, r) => r.channelId ? channelNames[r.channelId] || `#${r.channelId}` : '本地默认',
+    },
+    {
       title: '用途',
       dataIndex: 'purpose',
       width: 100,
@@ -254,7 +270,13 @@ export default function StoragePage() {
       render: (_, r) => <Tag>{PURPOSE_LABEL[r.purpose] || r.purpose}</Tag>,
     },
     {
-      title: '类型',
+      title: '素材类型',
+      dataIndex: 'kind',
+      valueEnum: { image: '图片', video: '视频', audio: '音频' },
+      width: 100,
+    },
+    {
+      title: '格式',
       dataIndex: 'mime',
       width: 100,
       search: false,
@@ -265,6 +287,13 @@ export default function StoragePage() {
       width: 90,
       search: false,
       render: (_, r) => fmtSize(r.size),
+    },
+    {
+      title: '有效状态',
+      dataIndex: 'state',
+      valueEnum: { active: '有效', expired: '已过期' },
+      width: 110,
+      render: (_, r) => r.expired ? <Tag color="warning">已过期</Tag> : <Tag color="success">有效</Tag>,
     },
     {
       title: '过期时间',
@@ -332,6 +361,7 @@ export default function StoragePage() {
                 columns={channelColumns}
                 request={async () => {
                   const res = await listStorageChannels();
+                  setChannelNames(Object.fromEntries((res?.data || []).map((row: {id: string; name: string}) => [row.id, row.name])));
                   return { data: res?.data || [], total: res?.data?.length || 0, success: true };
                 }}
                 search={false}
@@ -357,11 +387,16 @@ export default function StoragePage() {
             ),
           },
           {
+            key: 'policy',
+            label: '上传策略',
+            children: <PolicyPanel />,
+          },
+          {
             key: 'uploads',
             label: '上传记录',
             children: (
               <ProTable<any>
-                headerTitle={false}
+                headerTitle={`筛选结果  ${usage.count} 个文件 · ${fmtSize(usage.bytes)}`}
                 actionRef={uploadRef}
                 rowKey="id"
                 size="middle"
@@ -371,8 +406,14 @@ export default function StoragePage() {
                   const res = await listUploads({
                     current: params.current,
                     pageSize: params.pageSize,
-                    purpose: params.purpose || '',
+                    purpose: params.purpose,
+                    filename: params.filename?.trim(),
+                    kind: params.kind,
+                    uploaderId: params.uploaderId?.trim(),
+                    channelId: params.channelId,
+                    state: params.state,
                   });
+                  setUsage({ count: res.data.total, bytes: res.data.bytes });
                   return {
                     data: res?.data?.rows || [],
                     total: res?.data?.total || 0,
@@ -406,8 +447,8 @@ export default function StoragePage() {
               ? await updateStorageChannel(editing.id, data)
               : await createStorageChannel(data);
             if (res?.code === 0) {
-              message.success('已保存');
-              actionRef.current?.reload();
+              message.success('渠道已保存，正在测试连接');
+              await handleTest(res.data.id);
               return true;
             }
             return false;

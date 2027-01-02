@@ -71,3 +71,17 @@ export const listUploads = (params: any) =>
   request<any>('/api/admin/uploads', opts({ method: 'GET', params }));
 export const deleteUpload = (id: string) =>
   request<any>(`/api/admin/uploads/${id}`, opts({ method: 'DELETE' }));
+
+export type UploadPolicy = {
+  days: number;
+  limits: Record<'image' | 'video' | 'audio', number>;
+  extensions: string[];
+};
+export type UploadPolicyOptions = UploadPolicy & {
+  maximumMB: UploadPolicy['limits'];
+  formats: Record<string, string>;
+};
+export const getUploadPolicy = () =>
+  request<{ data: UploadPolicyOptions }>('/api/admin/storage/policy', opts({ method: 'GET' }));
+export const updateUploadPolicy = (data: UploadPolicy) =>
+  request<{ data: UploadPolicy }>('/api/admin/storage/policy', opts({ method: 'PUT', data }));
