@@ -32,6 +32,7 @@ const TYPE_LABEL: Record<string, { text: string; color: string }> = {
 };
 
 import ChannelMonitor from './monitor';
+import ChannelBalances from './balances';
 import { useAccess } from '@umijs/max';
 export default function ChannelPage() {
   const {isSuper} = useAccess();
@@ -163,9 +164,10 @@ export default function ChannelPage() {
         items={[
           { key: 'channels', label: '渠道列表' },
           { key: 'monitor', label: '健康监控' },
+          { key: 'balances', label: '上游余额' },
         ]}
       />
-      {view === 'monitor' ? <ChannelMonitor /> : <ProTable<any>
+      {view === 'balances' ? <ChannelBalances /> : view === 'monitor' ? <ChannelMonitor /> : <ProTable<any>
         headerTitle={false}
         actionRef={actionRef}
         rowKey="id"
@@ -244,6 +246,7 @@ export default function ChannelPage() {
             name="apiKey"
             label="API Key"
             placeholder="编辑时留空表示不修改"
+            extra={editing ? '更换密钥、渠道类型或地址会清空余额记录和监控设置。' : undefined}
             fieldProps={{ autoComplete: 'new-password' }}
           />
           <ProFormSelect
