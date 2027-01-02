@@ -7,12 +7,9 @@ import {
   type ActionType,
   type ProColumns,
 } from '@ant-design/pro-components';
-import { App, Button, Tabs, Tag } from 'antd';
-import FinanceReport from './report';
-import Reconciliation from './reconciliation';
-import PaymentPanel from './payment';
+import { App, Button, Tag } from 'antd';
 import { useRef, useState } from 'react';
-import { request } from '@umijs/max';
+import { Link, request, useLocation } from '@umijs/max';
 import { API_BASE } from '@/services/ant-design-pro/api';
 
 const base = `${API_BASE}/api/admin/finance`;
@@ -36,10 +33,29 @@ type RecordRow = Account & {
 };
 const label = (u: Account) => `${u.nickname || u.username || '用户'} #${u.id}`;
 
+const views = {
+  '/finance/wallet': 'accounts',
+  '/finance/orders': 'orders',
+  '/finance/ledger': 'ledger',
+  '/finance/usage': 'usage',
+} as const;
+
 export default function Finance() {
-  const [view, setView] = useState('accounts');
+  const { pathname, search } = useLocation();
+  const view = views[pathname as keyof typeof views];
+  const filter =
+    view === 'ledger' ? new URLSearchParams(search).get('userId') : null;
+  return <Records key={pathname + search} view={view} filter={filter} />;
+}
+
+function Records({
+  view,
+  filter,
+}: {
+  view: (typeof views)[keyof typeof views];
+  filter: string | null;
+}) {
   const [selected, select] = useState<RecordRow>();
-  const [filter, setFilter] = useState('');
   const action = useRef<ActionType | undefined>(undefined);
   const { message } = App.useApp();
   const account = view === 'accounts';
@@ -159,201 +175,169 @@ export default function Finance() {
           },
         ]
       : account
-      ? [
-          {
-            title: '用户',
-            dataIndex: 'keyword',
-            fieldProps: { placeholder: 'ID / 昵称 / 账号' },
-            render: (_, r) => label(r),
-          },
-          {
-            title: '账户余额',
-            dataIndex: 'balance',
-            search: false,
-            render: (_, r) => money(r.balance),
-          },
-          {
-            title: '状态',
-            search: false,
-            render: (_, r) =>
-              r.status === 1 ? (
-                <Tag color="success">正常</Tag>
-              ) : (
-                <Tag>封禁</Tag>
-              ),
-          },
-          {
-            title: '操作',
-            valueType: 'option',
-            fixed: 'right',
-            width: 160,
-            render: (_, r) => [
-              <Button
-                key="add"
-                size="small"
-                type="link"
-                disabled={r.status !== 1}
-                onClick={() => select(r)}
-              >
-                手动充值
-              </Button>,
-              <Button
-                key="list"
-                size="small"
-                type="link"
-                onClick={() => {
-                  setFilter(r.id);
-                  setView('ledger');
-                }}
-              >
-                流水
-              </Button>,
-            ],
-          },
-        ]
-      : [
-          {
-            title: '用户 ID',
-            dataIndex: 'userId',
-            initialValue: filter || undefined,
-            render: (_, r) => label(r.user!),
-          },
-          {
-            title: orders ? '状态' : '类型',
-            search: false,
-            render: (_, r) =>
-              orders ? (
-                r.reversal ? (
-                  <Tag>已冲正</Tag>
+        ? [
+            {
+              title: '用户',
+              dataIndex: 'keyword',
+              fieldProps: { placeholder: 'ID / 昵称 / 账号' },
+              render: (_, r) => label(r),
+            },
+            {
+              title: '账户余额',
+              dataIndex: 'balance',
+              search: false,
+              render: (_, r) => money(r.balance),
+            },
+            {
+              title: '状态',
+              search: false,
+              render: (_, r) =>
+                r.status === 1 ? (
+                  <Tag color="success">正常</Tag>
                 ) : (
-                  <Tag color="green">已入账</Tag>
-                )
-              ) : (
-                (
-                  {
-                    manual: '手动充值',
-                    reverse: '冲正',
-                    hold: '任务预占',
-                    settle: '结算差额',
-                    release: '预占返还',
-                  } as Record<string, string>
-                )[r.kind]
-              ),
-          },
-          {
-            title: '任务号',
-            dataIndex: 'taskId',
-            hideInTable: orders,
-            search: orders ? false : undefined,
-            width: 170,
-            ellipsis: true,
-            copyable: true,
-          },
-          {
-            title: '金额',
-            dataIndex: 'amount',
-            search: false,
-            render: (_, r) => money(r.amount),
-          },
-          {
-            title: '变动后余额',
-            search: false,
-            render: (_, r) => money(r.balanceAfter),
-          },
-          {
-            title: '凭证号',
-            dataIndex: 'receipt',
-            search: !orders ? false : undefined,
-          },
-          {
-            title: '单号',
-            dataIndex: 'id',
-            search: false,
-            copyable: true,
-            ellipsis: true,
-            width: 150,
-          },
-          {
-            title: '关联单号',
-            search: false,
-            width: 150,
-            ellipsis: true,
-            render: (_, r) => r.reversalOf || r.reversal?.id || '-',
-          },
-          {
-            title: '备注',
-            dataIndex: 'remark',
-            search: false,
-            ellipsis: true,
-            width: 180,
-          },
-          { title: '操作人 ID', dataIndex: 'adminId', search: false },
-          {
-            title: '时间',
-            dataIndex: 'createdAt',
-            valueType: 'dateTime',
-            search: false,
-          },
-          {
-            title: '操作',
-            valueType: 'option',
-            hideInTable: !orders,
-            fixed: 'right',
-            width: 80,
-            render: (_, r) =>
-              !r.reversal && (
+                  <Tag>封禁</Tag>
+                ),
+            },
+            {
+              title: '操作',
+              valueType: 'option',
+              fixed: 'right',
+              width: 160,
+              render: (_, r) => [
                 <Button
-                  type="link"
-                  danger
+                  key="add"
                   size="small"
+                  type="link"
+                  disabled={r.status !== 1}
                   onClick={() => select(r)}
                 >
-                  冲正
-                </Button>
-              ),
-          },
-        ];
+                  手动充值
+                </Button>,
+                <Link key="list" to={`/finance/ledger?userId=${r.id}`}>
+                  流水
+                </Link>,
+              ],
+            },
+          ]
+        : [
+            {
+              title: '用户 ID',
+              dataIndex: 'userId',
+              initialValue: filter || undefined,
+              render: (_, r) => label(r.user!),
+            },
+            {
+              title: orders ? '状态' : '类型',
+              search: false,
+              render: (_, r) =>
+                orders ? (
+                  r.reversal ? (
+                    <Tag>已冲正</Tag>
+                  ) : (
+                    <Tag color="green">已入账</Tag>
+                  )
+                ) : (
+                  (
+                    {
+                      manual: '手动充值',
+                      epay: '在线充值',
+                      epay_bonus: '充值赠送',
+                      reverse: '冲正',
+                      hold: '任务预占',
+                      settle: '结算差额',
+                      release: '预占返还',
+                    } as Record<string, string>
+                  )[r.kind]
+                ),
+            },
+            {
+              title: '任务号',
+              dataIndex: 'taskId',
+              hideInTable: orders,
+              search: orders ? false : undefined,
+              width: 170,
+              ellipsis: true,
+              copyable: true,
+            },
+            {
+              title: '金额',
+              dataIndex: 'amount',
+              search: false,
+              render: (_, r) => money(r.amount),
+            },
+            {
+              title: '变动后余额',
+              search: false,
+              render: (_, r) => money(r.balanceAfter),
+            },
+            {
+              title: '凭证号',
+              dataIndex: 'receipt',
+              search: !orders ? false : undefined,
+            },
+            {
+              title: '单号',
+              dataIndex: 'id',
+              search: false,
+              copyable: true,
+              ellipsis: true,
+              width: 150,
+            },
+            {
+              title: '关联单号',
+              search: false,
+              width: 150,
+              ellipsis: true,
+              render: (_, r) => r.reversalOf || r.reversal?.id || '-',
+            },
+            {
+              title: '备注',
+              dataIndex: 'remark',
+              search: false,
+              ellipsis: true,
+              width: 180,
+            },
+            { title: '操作人 ID', dataIndex: 'adminId', search: false },
+            {
+              title: '时间',
+              dataIndex: 'createdAt',
+              valueType: 'dateTime',
+              search: false,
+            },
+            {
+              title: '操作',
+              valueType: 'option',
+              hideInTable: !orders,
+              fixed: 'right',
+              width: 80,
+              render: (_, r) =>
+                !r.reversal && (
+                  <Button
+                    type="link"
+                    danger
+                    size="small"
+                    onClick={() => select(r)}
+                  >
+                    冲正
+                  </Button>
+                ),
+            },
+          ];
   return (
-    <PageContainer title="账户与流水">
-      <Tabs
-        activeKey={view}
-        onChange={(key) => {
-          setFilter('');
-          setView(key);
+    <PageContainer>
+      <ProTable<RecordRow>
+        rowKey="id"
+        actionRef={action}
+        columns={columns}
+        size="middle"
+        scroll={{ x: 'max-content' }}
+        search={{ filterType: 'light' }}
+        pagination={{ defaultPageSize: 20 }}
+        request={async (params) => {
+          const { data } = await request(`${base}/${view}`, { params });
+          return { data: data.rows, total: data.total, success: true };
         }}
-        items={[
-          { key: 'accounts', label: '用户余额' },
-          { key: 'orders', label: '充值订单' },
-          { key: 'ledger', label: '账户流水' },
-          { key: 'usage', label: '消费明细' },
-          { key: 'report', label: '经营与对账' },
-          { key: 'reconciliation', label: '每日核对' },
-          { key: 'online', label: '在线订单' },
-          { key: 'payment', label: '易支付设置' },
-        ]}
       />
-      {view === 'reconciliation' ? (
-        <Reconciliation />
-      ) : view === 'report' ? (
-        <FinanceReport />
-      ) : ['online', 'payment'].includes(view) ? (
-        <PaymentPanel view={view} />
-      ) : (
-        <ProTable<RecordRow>
-          key={view}
-          rowKey="id"
-          actionRef={action}
-          columns={columns}
-          size="middle"
-          scroll={{ x: 'max-content' }}
-          search={{ filterType: 'light' }}
-          pagination={{ defaultPageSize: 20 }}
-          request={async (params) => {
-            const { data } = await request(`${base}/${view}`, { params });
-            return { data: data.rows, total: data.total, success: true };
-          }}
-        />
-      )}
       {review && (
         <ModalForm
           open
@@ -400,7 +384,7 @@ export default function Finance() {
             if (!open) select(undefined);
           }}
           title={`${account ? '手动充值' : '冲正'} · ${label(
-            selected.user ?? selected
+            selected.user ?? selected,
           )}`}
           modalProps={{
             okText: account ? '确认入账' : '确认冲正',

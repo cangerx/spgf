@@ -1,3 +1,4 @@
+import { PageContainer } from '@ant-design/pro-components';
 import { request } from '@umijs/max';
 import { App, Button, Card, DatePicker, Space, Switch, Table, Tag } from 'antd';
 import dayjs from 'dayjs';
@@ -60,7 +61,15 @@ function Details({ channels }: { channels: Channel[] }) {
   );
 }
 
-export default function Reconciliation() {
+export default function ReconciliationPage() {
+  return (
+    <PageContainer>
+      <Reconciliation />
+    </PageContainer>
+  );
+}
+
+function Reconciliation() {
   const { message } = App.useApp();
   const [data, setData] = useState<Result>();
   const [day, setDay] = useState('');

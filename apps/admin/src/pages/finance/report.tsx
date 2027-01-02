@@ -1,4 +1,4 @@
-import { ProTable, type ProColumns } from '@ant-design/pro-components';
+import { PageContainer, ProTable, type ProColumns } from '@ant-design/pro-components';
 import { DatePicker, Segmented, Space, Tag } from 'antd';
 import { request } from '@umijs/max';
 import { useState } from 'react';
@@ -13,7 +13,15 @@ const groups = {
 };
 const amount = (v: string | null) =>
   v == null ? '—' : `¥${Number(v).toFixed(4)}`;
-export default function FinanceReport() {
+export default function FinanceReportPage() {
+  return (
+    <PageContainer>
+      <FinanceReport />
+    </PageContainer>
+  );
+}
+
+function FinanceReport() {
   const [group, setGroup] = useState('day');
   const [range, setRange] = useState([
     dayjs().subtract(29, 'day').format('YYYY-MM-DD'),

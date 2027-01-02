@@ -103,8 +103,44 @@ export default [
     routes: [
       {
         path: '/finance/wallet',
-        name: '账户与流水',
+        name: '用户余额',
         component: './finance',
+        access: 'canFinance',
+      },
+      {
+        path: '/finance/ledger',
+        name: '账户流水',
+        component: './finance',
+        access: 'canFinance',
+      },
+      {
+        path: '/finance/usage',
+        name: '消费明细',
+        component: './finance',
+        access: 'canFinance',
+      },
+      {
+        path: '/finance/orders',
+        name: '手动充值订单',
+        component: './finance',
+        access: 'canFinance',
+      },
+      {
+        path: '/finance/online',
+        name: '在线订单',
+        component: './finance/online',
+        access: 'canFinance',
+      },
+      {
+        path: '/finance/report',
+        name: '经营与对账',
+        component: './finance/report',
+        access: 'canFinance',
+      },
+      {
+        path: '/finance/reconciliation',
+        name: '每日核对',
+        component: './finance/reconciliation',
         access: 'canFinance',
       },
       {
@@ -126,6 +162,12 @@ export default [
         name: '基础信息设置',
         icon: 'profile',
         component: './settings/site',
+      },
+      {
+        path: '/system/payment',
+        name: '支付设置',
+        component: './settings/payment',
+        access: 'isSuper',
       },
       {
         path: '/system/storage',
