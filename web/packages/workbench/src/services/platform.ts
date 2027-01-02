@@ -57,6 +57,8 @@ export type PlatformModel = {
     priceType?: string;
     price?: number;
     listPrice?: number;
+    outputPrice?: number;
+    listOutputPrice?: number;
     referenceVideoPrice?: number | null;
     billReferenceVideo?: boolean;
     isHot?: boolean;

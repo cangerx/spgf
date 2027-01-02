@@ -15,6 +15,7 @@ import { decodeGroupModel, findGroupModel, modelOptionLabel, modelOptionName, se
 
 function priceLabel(model: PlatformModel) {
     if (model.price == null) return "";
+    if (model.priceType === "per_token") return `每百万 Token 输入 ¥${model.price} · 输出 ¥${model.outputPrice}`;
     const unit = model.priceType === "per_second" ? "秒" : model.priceType === "per_image" ? "张" : "次";
     return `¥${model.price}/${unit}`;
 }
@@ -183,7 +184,8 @@ export function ModelPicker({ id, config, value, onChange, capability, className
                     <div ref={list} role="listbox" aria-label="模型列表" onScroll={syncScrollGradients} className="thin-scrollbar max-h-[min(18rem,calc(var(--radix-popover-content-available-height)_-_3rem))] overflow-y-auto overscroll-contain p-1">
                         {visibleOptions.map((model, index) => {
                             const info = details.get(model);
-                            const discounted = info?.listPrice != null && info.price != null && info.listPrice > info.price;
+                            const discounted = (info?.listPrice != null && info.price != null && info.listPrice > info.price)
+                                || (info?.listOutputPrice != null && info.outputPrice != null && info.listOutputPrice > info.outputPrice);
                             const highlighted = index === activeIndex;
                             const isSelected = model === current;
                             return (
@@ -210,7 +212,7 @@ export function ModelPicker({ id, config, value, onChange, capability, className
                                             <span className="mt-0.5 block text-xs tabular-nums">
                                                 {discounted && <span className="mr-1 text-muted-foreground">会员价</span>}
                                                 {priceLabel(info)}
-                                                {discounted && <del className="ml-1.5 text-muted-foreground">¥{info.listPrice}</del>}
+                                                {discounted && <del className="ml-1.5 text-muted-foreground">¥{info.listPrice}{info.priceType === "per_token" && ` / ¥${info.listOutputPrice}`}</del>}
                                             </span>
                                             {info.billReferenceVideo && <span className="block text-xs text-muted-foreground">
                                                 带参考视频 ¥{info.referenceVideoPrice ?? info.price}/秒，按生成与参考总时长计费
