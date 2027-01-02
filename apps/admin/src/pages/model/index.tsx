@@ -1,3 +1,4 @@
+import ImportModels from './import-models';
 import { PictureOutlined, PlusOutlined } from '@ant-design/icons';
 import {
   ModalForm,
@@ -323,6 +324,7 @@ export default function ModelPage() {
         search={{ labelWidth: 'auto', filterType: 'light' }}
         options={{ reload: true, density: false, setting: true }}
         toolBarRender={() => [
+          <ImportModels key="import" channels={channels} onImported={() => actionRef.current?.reload()} />,
           <Button key="add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
             新建模型
           </Button>,

@@ -1,3 +1,4 @@
+import registerModelImport from './model-import.js';
 const MODEL_TYPES = ['video', 'image', 'audio', 'llm'];
 
 const fmt = (m) => ({
@@ -47,6 +48,7 @@ const parseBindings = (channels) =>
     : undefined;
 
 export default function registerModelRoutes(app, { prisma, auth, requireRole, writeAudit }) {
+  registerModelImport(app, prisma);
   // ---------- 管理端：模型目录 ----------
   app.get('/api/admin/models', auth, async (req, res) => {
     const { current = '1', pageSize = '20', keyword = '', type = '' } = req.query;

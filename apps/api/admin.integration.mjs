@@ -227,6 +227,7 @@ try {
   await (await import('./risk.integration.mjs')).testRisk({ db, call, env, password, passwordHash, login });
   await (await import('./monitor.integration.mjs')).testMonitoring({ db, call, login });
   await (await import('./balance.integration.mjs')).testBalance({ db, call, login });
+  await (await import('./catalog.integration.mjs')).testCatalog({ db, call, login });
   await login('finance');
   await call('moderation/queue', undefined, 403);
   await call('storage/policy', undefined, 403);
