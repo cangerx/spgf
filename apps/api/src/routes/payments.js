@@ -1,4 +1,3 @@
-import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import {
   epaySign,
@@ -108,6 +107,13 @@ export default function registerPayments(
     (
       process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`
     ).replace(/\/+$/, '');
+  // 易支付通常只接受 IPv4 客户端 IP，无法归一时不传。
+  const clientIpOf = (req) => {
+    const ip = String(req.ip || '');
+    if (!ip.includes(':')) return ip;
+    const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    return mapped ? mapped[1] : undefined;
+  };
   // ---------------- 主站充值 ----------------
   app.get('/v1/payments/config', async (_, res) => {
     const cfg = await configOf(prisma);
@@ -165,7 +171,7 @@ export default function registerPayments(
       returnUrl: cfg.returnUrl || `${origin}/v1/payments/return`,
       type,
       sitename: process.env.SITE_NAME || '视频工坊',
-      clientip: req.ip,
+      clientip: clientIpOf(req),
       param: String(req.user.id),
     });
     const order = await prisma.paymentOrder.create({
@@ -226,15 +232,29 @@ export default function registerPayments(
     const cfg = await configOf(prisma),
       key = await activeKey(cfg),
       data = scalar({ ...req.query, ...req.body });
-    if (!key || !epayVerify(data, key))
+    if (!key || !epayVerify(data, key)) {
+      console.warn('payment notify: bad signature', data.out_trade_no ?? '');
       return res.type('text/plain').send('fail');
-    if (data.pid !== cfg.pid || data.trade_status !== 'TRADE_SUCCESS')
+    }
+    if (data.pid !== cfg.pid || data.trade_status !== 'TRADE_SUCCESS') {
+      console.warn(
+        'payment notify: ignored',
+        data.out_trade_no,
+        data.trade_status
+      );
       return res.type('text/plain').send('success');
+    }
     const order = await prisma.paymentOrder.findUnique({
       where: { id: data.out_trade_no },
     });
-    if (!order || !new D(data.money ?? 0).eq(order.amount))
+    if (!order || !new D(data.money ?? 0).eq(order.amount)) {
+      console.warn(
+        'payment notify: order/money mismatch',
+        data.out_trade_no,
+        data.money
+      );
       return res.type('text/plain').send('success');
+    }
     try {
       await creditOrder(prisma, order, data.trade_no);
     } catch (e) {
@@ -411,8 +431,7 @@ export default function registerPayments(
     async (req, res) => {
       const cfg = await configOf(prisma),
         key = await activeKey(cfg);
-      if (!cfg.pid || !key || !cfg.enabled)
-        return fail(res, '支付配置未启用', 503);
+      if (!cfg.pid || !key) return fail(res, '支付配置未启用', 503);
       const order = await prisma.paymentOrder.findUnique({
         where: { id: req.params.id },
       });

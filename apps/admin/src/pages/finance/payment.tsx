@@ -1,9 +1,7 @@
 import {
-  ProFormDigit,
-  ProFormSelect,
   ProFormSwitch,
   ProFormText,
-  ModalForm,
+  ProForm,
   ProTable,
   type ActionType,
   type ProColumns,
@@ -15,11 +13,6 @@ import { API_BASE } from '@/services/ant-design-pro/api';
 
 const base = `${API_BASE}/api/admin/payments`;
 const money = (v: string) => `¥${Number(v).toFixed(2)}`;
-const statuses: Record<string, any> = {
-  pending: { text: '待支付', status: 'Processing' },
-  paid: { text: '已支付', status: 'Success' },
-  closed: { text: '已关闭', status: 'Default' },
-};
 
 function Settings() {
   const { message } = App.useApp();
@@ -29,15 +22,11 @@ function Settings() {
   }, []);
   if (!config) return null;
   return (
-    <ModalForm
-      open
-      title="易支付配置"
-      width="min(560px,94vw)"
+    <ProForm
       layout="horizontal"
       labelCol={{ span: 7 }}
       initialValues={config}
-      modalProps={{ destroyOnClose: true, okText: '保存配置' }}
-      onFinish={async (values) => {
+      onFinish={async (values: any) => {
         try {
           const payload = { ...values };
           if (!payload.key) delete payload.key;
@@ -99,7 +88,7 @@ function Settings() {
         placeholder="支付完成后浏览器跳转地址"
       />
       <ProFormSwitch name="enabled" label="启用在线支付" />
-    </ModalForm>
+    </ProForm>
   );
 }
 
@@ -182,7 +171,15 @@ function Orders() {
             补单
           </Button>
         ) : (
-          <Tag>{statuses[r.status]?.text || r.status}</Tag>
+          <Tag>
+            {(
+              {
+                pending: '待支付',
+                paid: '已支付',
+                closed: '已关闭',
+              } as Record<string, string>
+            )[r.status] || r.status}
+          </Tag>
         ),
     },
   ];
