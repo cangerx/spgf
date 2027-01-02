@@ -1,4 +1,4 @@
-import { balanceView, balancePolicy, refreshBalance } from '../lib/channel-balance.js';
+import { balanceView, balancePolicy, balanceTypes, isTonglian, refreshBalance } from '../lib/channel-balance.js';
 import { channelStats, monitorKey, checkChannel } from '../lib/channel-monitor.js';
 import { encryptSecret, decryptSecret, maskKey } from '../lib/secrets.js';
 
@@ -54,8 +54,8 @@ export default function registerChannelRoutes(app, { prisma, auth, requireRole, 
 
   app.get('/api/admin/channels/balances', async (_req, res) => {
     const rows = await prisma.channel.findMany({
-      where: { type: 'newapi' }, orderBy: { id: 'desc' },
-      select: { id: true, name: true, status: true, balance: true },
+      where: { type: { in: balanceTypes } }, orderBy: { id: 'desc' },
+      select: { id: true, name: true, status: true, type: true, baseUrl: true, balance: true },
     });
     res.json({ code: 0, data: rows.map(balanceView) });
   });
@@ -65,19 +65,24 @@ export default function registerChannelRoutes(app, { prisma, auth, requireRole, 
       if (!/^[1-9]\d{0,17}$/.test(req.params.id)) return res.status(400).json({ message: '渠道编号无效' });
       const channel = await prisma.channel.findUnique({ where: { id: BigInt(req.params.id) } });
       if (!channel) return res.status(404).json({ message: '渠道不存在' });
-      if (channel.type !== 'newapi') return res.status(400).json({ message: '仅支持 New API 渠道' });
+      if (!balanceTypes.includes(channel.type)) return res.status(400).json({ message: '暂不支持此渠道的余额接口' });
       req.channel = channel;
       next();
     })
     .put(async (req, res) => {
-      const policy = balancePolicy(req.body ?? {});
-      if (!policy) return res.status(400).json({ message: '请检查查询间隔与提醒金额，美元金额最多六位小数' });
+      const policy = balancePolicy(req.body ?? {}, req.channel);
+      if (!isTonglian(req.channel) && req.channel.type === 'openai_compatible' && policy?.threshold != null)
+        return res.status(400).json({ message: '请使用美元阈值' });
+      if (!policy) return res.status(400).json({ message: '请检查查询间隔与提醒金额，阈值最多六位小数' });
       const channelId = req.channel.id;
       const balance = await prisma.channelBalance.upsert({
         where: { channelId }, create: { channelId, ...policy }, update: policy,
       });
       const view = balanceView({ ...req.channel, balance });
-      await writeAudit(req, 'channel.balance.policy', 'channel', channelId, { minutes: policy.minutes, thresholdUsd: view.usd.threshold });
+      await writeAudit(req, 'channel.balance.policy', 'channel', channelId, {
+        minutes: policy.minutes,
+        ...(view.compute ? { thresholdCompute: view.compute.threshold } : { thresholdUsd: view.usd.threshold }),
+      });
       res.json({ code: 0, data: view });
     })
     .post(async (req, res) => {

@@ -10,9 +10,25 @@ async function probe(channel) {
   const headers = key ? { Authorization: `Bearer ${key}` } : {};
   const signal = AbortSignal.timeout(12000);
   try {
-    for (const path of ['/v1/models', '/models']) {
+    const paths = base.endsWith('/v1') ? ['/models'] : ['/v1/models', '/models'];
+    for (const path of paths) {
       const response = await fetch(base + path, { headers, signal, redirect: 'error' });
       if (!response.ok) {
+        if (response.status === 403) {
+          // 只保留已知错误类别，不保存可能含有密钥的上游原文。
+          const body = await response.json().catch(() => null);
+          const code = body?.error?.code ?? body?.code;
+          const fallback = new URL(base).hostname === 'login.apipath.top'
+            ? '请核对通联密钥类别、有效期、消费上限和 IP 白名单'
+            : '上游拒绝访问模型列表，请核对渠道权限';
+          const reason = new Map([
+            ['insufficient_quota', '可用额度不足'],
+            ['invalid_api_key', '密钥无效'],
+            ['ip_not_allowed', '来源 IP 未获授权'],
+            ['permission_denied', '接口权限不足'],
+          ]).get(code);
+          return { ok: false, msg: `HTTP 403 · ${reason ?? fallback}` };
+        }
         await response.body?.cancel();
         if (path === '/v1/models' && [404, 405].includes(response.status)) continue;
         return { ok: false, msg: `HTTP ${response.status}` };

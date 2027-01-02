@@ -15,17 +15,25 @@ import { useEffect, useState } from 'react';
 import { API_BASE } from '@/services/ant-design-pro/api';
 
 const base = `${API_BASE}/api/admin/channels`;
-type Policy = { minutes: number; thresholdUsd: number | null };
+type Policy = { minutes: number; threshold: number | null };
 type Balance = {
   minutes: number;
   id: string;
   name: string;
+  type: 'newapi' | 'openai_compatible';
+  consoleUrl: string | null;
   status: number;
   checkedAt: string | null;
   successAt: string | null;
   low: string[];
   expired: boolean;
   error: string | null;
+  compute: {
+    available: number | null;
+    total: number | null;
+    frozen: number | null;
+    threshold: number | null;
+  } | null;
   usd: {
     token: number | null;
     used: number;
@@ -50,6 +58,10 @@ const usd = new Intl.NumberFormat('en-US', {
 });
 const money = (value: number | null) =>
   value == null ? '—' : usd.format(value);
+const compute = (value: number | null) =>
+  value == null
+    ? '—'
+    : `${value.toLocaleString('zh-CN', { maximumFractionDigits: 6 })} 算力`;
 const interval = (minutes: number) => (minutes ? `每 ${minutes} 分钟` : '关闭');
 
 function Status({ row }: { row: Balance }) {
@@ -105,7 +117,14 @@ export default function ChannelBalances() {
     };
   }, [revision, pending]);
 
-  const update = async (id: string, policy?: Policy) => {
+  const update = async (
+    id: string,
+    policy?: {
+      minutes: number;
+      thresholdUsd?: number | null;
+      thresholdCompute?: number | null;
+    },
+  ) => {
     setPending(id);
     try {
       const { data } = await request<{ data: Balance }>(
@@ -130,7 +149,7 @@ export default function ChannelBalances() {
 
   return (
     <Card
-      title="New API 余额监控"
+      title="上游余额监控"
       extra={
         <Button disabled={!!pending} onClick={() => setRevision((v) => v + 1)}>
           刷新列表
@@ -138,7 +157,8 @@ export default function ChannelBalances() {
       }
     >
       <p>
-        金额以美元（USD）显示。账户余额需要上游授权，令牌不限额时仍受账户余额约束。列表每分钟读取一次已保存的结果。
+        通联显示可用算力，展开可查看总算力和冻结算力。其他渠道以美元（USD）显示。OpenAI
+        兼容渠道需另行支持余额接口。未提供余额时请前往上游控制台查看。列表每分钟读取一次已保存的结果。
       </p>
       {failed && <p role="alert">读取失败，列表数据可能已过期，请刷新重试。</p>}
       <Table<Balance>
@@ -147,34 +167,58 @@ export default function ChannelBalances() {
         rowKey="id"
         size="middle"
         scroll={{ x: 'max-content' }}
-        locale={{ emptyText: '暂无 New API 渠道' }}
+        locale={{ emptyText: '暂无可监控渠道' }}
         expandable={{
           expandedRowRender: (r) => (
             <Space wrap size="large">
               {r.usd.defaultRate && <span>按 New API 默认比例估算</span>}
               <span>最近查询 {time(r.checkedAt)}</span>
-              <span>令牌已用 {money(r.usd.used)}</span>
-              <span>账户已用 {money(r.usd.accountUsed)}</span>
-              <span>令牌到期 {time(r.snapshot?.expiresAt ?? null)}</span>
+              {r.compute ? (
+                <>
+                  <span>总算力 {compute(r.compute.total)}</span>
+                  <span>冻结 {compute(r.compute.frozen)}</span>
+                </>
+              ) : (
+                <>
+                  <span>令牌已用 {money(r.usd.used)}</span>
+                  <span>账户已用 {money(r.usd.accountUsed)}</span>
+                  <span>令牌到期 {time(r.snapshot?.expiresAt ?? null)}</span>
+                </>
+              )}
             </Space>
           ),
         }}
         columns={[
           { title: '渠道', dataIndex: 'name' },
+          {
+            title: '协议',
+            render: (_, r) =>
+              r.compute
+                ? '通联'
+                : r.type === 'newapi'
+                  ? 'New API'
+                  : 'OpenAI 兼容',
+          },
           { title: '状态', render: (_, r) => <Status row={r} /> },
           {
             title: '账户余额',
             render: (_, r) =>
-              r.usd.account == null && r.snapshot
-                ? '未提供'
-                : money(r.usd.account),
+              r.compute
+                ? compute(r.compute.available)
+                : r.usd.account == null && r.snapshot
+                  ? '未提供'
+                  : money(r.usd.account),
           },
           {
             title: '令牌剩余',
             render: (_, r) =>
               r.snapshot?.unlimited ? '不限额' : money(r.usd.token),
           },
-          { title: '提醒阈值', render: (_, r) => money(r.usd.threshold) },
+          {
+            title: '提醒阈值',
+            render: (_, r) =>
+              r.compute ? compute(r.compute.threshold) : money(r.usd.threshold),
+          },
           { title: '自动查询', render: (_, r) => interval(r.minutes) },
           { title: '最近成功时间', render: (_, r) => time(r.successAt) },
           {
@@ -190,6 +234,15 @@ export default function ChannelBalances() {
                 >
                   查询余额
                 </Button>
+                {r.consoleUrl && r.type === 'openai_compatible' && (
+                  <a
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={r.consoleUrl}
+                  >
+                    上游控制台
+                  </a>
+                )}
                 <Button
                   type="link"
                   size="small"
@@ -198,7 +251,9 @@ export default function ChannelBalances() {
                     setEditing(r);
                     form.setFieldsValue({
                       minutes: r.minutes,
-                      thresholdUsd: r.usd.threshold,
+                      threshold: r.compute
+                        ? r.compute.threshold
+                        : r.usd.threshold,
                     });
                   }}
                 >
@@ -224,7 +279,9 @@ export default function ChannelBalances() {
             if (editing)
               void update(editing.id, {
                 minutes: values.minutes,
-                thresholdUsd: values.thresholdUsd ?? null,
+                ...(editing.compute
+                  ? { thresholdCompute: values.threshold ?? null }
+                  : { thresholdUsd: values.threshold ?? null }),
               });
           }}
         >
@@ -241,24 +298,26 @@ export default function ChannelBalances() {
             />
           </Form.Item>
           <Form.Item
-            name="thresholdUsd"
-            label="低余额提醒阈值（美元）"
-            extra="账户或有限令牌的剩余额度小于等于该值时，列表会显示提醒。留空关闭提醒，填 0 仅提醒额度耗尽。"
+            name="threshold"
+            label={
+              editing?.compute ? '可用算力提醒阈值' : '低余额提醒阈值（美元）'
+            }
+            extra="可用余额小于等于阈值时显示提醒。留空关闭提醒，填 0 仅提醒额度耗尽。"
             rules={[
               {
                 type: 'number',
                 min: 0,
                 max: 9999999999,
-                message: '请输入有效的非负金额',
+                message: '请输入有效的非负数',
               },
             ]}
           >
             <InputNumber
               min={0}
               precision={6}
-              prefix="$"
+              prefix={editing?.compute ? undefined : '$'}
               style={{ width: '100%' }}
-              placeholder="请输入美元金额"
+              placeholder={editing?.compute ? '请输入算力' : '请输入美元金额'}
             />
           </Form.Item>
         </Form>

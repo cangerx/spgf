@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { monitorBalances } from './src/lib/channel-balance.js';
+import { monitorBalances, parseWallet, balanceView, isTonglian } from './src/lib/channel-balance.js';
 
 export async function testBalance({ db, call, login }) {
   const list = 'channels/balances';
@@ -13,13 +13,20 @@ export async function testBalance({ db, call, login }) {
   }
   await login('operator');
   const key = 'sk-balance-fixture';
-  let hits = 0;
+  let hits = 0, creditsStatus = 200;
+  let credits = { total_available: 1.25, total_used: 3.75 };
   let status = 200, rate = 500000;
   let data = {
     total_available: 10, total_used: 90, unlimited_quota: false,
     user_quota: { total_available: 8, total_used: 222 }, expires_at: 0,
   };
   const mock = createServer((req, res) => {
+    if (req.url === '/dashboard/billing/credit_grants') {
+      assert.equal(req.headers.authorization, 'Bearer ' + key);
+      return res.writeHead(creditsStatus).end(JSON.stringify(credits));
+    }
+    if (req.url === '/v1/models')
+      return res.writeHead(403).end(JSON.stringify({ error: { code: 'permission_denied', message: key } }));
     if (req.url === '/api/status') {
       assert.equal(req.headers.authorization, undefined);
       return res.end(JSON.stringify({ data: { quota_per_unit: rate } }));
@@ -100,6 +107,53 @@ export async function testBalance({ db, call, login }) {
     await login('superadmin');
     const audit = await call('audit-logs?action=channel.balance.policy');
     assert.equal(audit.total, 3);
+    const compatible = await call('channels', {
+      name: '兼容渠道', baseUrl: baseUrl + '/v1', type: 'openai_compatible', apiKey: key,
+    });
+    const root = 'channels/' + compatible.id;
+    const balance = root + '/balance';
+    const denied = await call(root + '/test', {});
+    assert.equal(denied.msg, 'HTTP 403 · 接口权限不足');
+    assert(!denied.msg.includes(key));
+    assert((await call(list)).some(x => x.id === compatible.id && x.type === 'openai_compatible'));
+    await call(balance, { minutes: 5, thresholdUsd: 1.26 }, 200, 'PUT');
+    await monitorBalances(db);
+    const record = (await call(list)).find(x => x.id === compatible.id);
+    assert.equal(record.usd.account, 1.25);
+    assert.equal(record.usd.accountUsed, 3.75);
+    assert.deepEqual(record.low, ['账户']);
+    creditsStatus = 404;
+    const missing = await call(balance, {});
+    assert.match(missing.error, /404/);
+    assert.equal(missing.usd.account, 1.25);
+    creditsStatus = 200;
+    credits = { total_available: 500, currency: 'CNY' };
+    assert.match((await call(balance, {})).error, /美元/);
+    const tl = await call('channels', {
+      name: '算力渠道', type: 'openai_compatible', baseUrl: 'https://login.apipath.top/v1',
+    });
+    const tlPath = 'channels/' + tl.id + '/balance';
+    assert(isTonglian(tl));
+    assert(!isTonglian({ ...tl, baseUrl: 'https://login.apipath.top.example.com' }));
+    assert(parseWallet({ object: 'wallet', available_compute: null }).error);
+    const wallet = parseWallet({
+      object: 'wallet', available_compute: 61.34, compute_balance: 65.34, frozen_compute: 4,
+    });
+    await call(tlPath, { minutes: 0, thresholdUsd: 70 }, 400, 'PUT');
+    await call(tlPath, { minutes: 0, thresholdCompute: 61.34 }, 200, 'PUT');
+    const cached = await db.channelBalance.update({
+      where: { channelId: BigInt(tl.id) },
+      data: { ...wallet, checkedAt: new Date(), successAt: new Date() },
+    });
+    const view = (await call(list)).find(r => r.id === tl.id);
+    assert.deepEqual(view.compute, { available: 61.34, total: 65.34, frozen: 4, threshold: 61.34 });
+    assert.deepEqual(view.low, ['可用算力']);
+    assert.equal(view.usd.account, null);
+    assert.equal(view.consoleUrl, 'https://login.apipath.top/app/wallet');
+    assert.equal(balanceView({ ...tl, balance: cached }).usd.threshold, null);
+    assert.deepEqual((await call(tlPath, { minutes: 0, thresholdCompute: 61.33 }, 200, 'PUT')).low, []);
+    console.log('PASS Tonglian wallet, frozen compute, exact thresholds and separate units');
+    console.log('PASS compatible billing, decimal alert, 403 diagnostics and unavailable endpoints');
     assert(!JSON.stringify(audit).includes(key));
     console.log('PASS balance schedule, thresholds, account scope, stale data, expiry, disabled channels and key rotation');
   } finally {
