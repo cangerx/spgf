@@ -9,6 +9,7 @@ import {
 } from '@ant-design/pro-components';
 import { App, Button, Tabs, Tag } from 'antd';
 import FinanceReport from './report';
+import Reconciliation from './reconciliation';
 import PaymentPanel from './payment';
 import { useRef, useState } from 'react';
 import { request } from '@umijs/max';
@@ -326,11 +327,14 @@ export default function Finance() {
           { key: 'ledger', label: '账户流水' },
           { key: 'usage', label: '消费明细' },
           { key: 'report', label: '经营与对账' },
+          { key: 'reconciliation', label: '每日核对' },
           { key: 'online', label: '在线订单' },
           { key: 'payment', label: '易支付设置' },
         ]}
       />
-      {view === 'report' ? (
+      {view === 'reconciliation' ? (
+        <Reconciliation />
+      ) : view === 'report' ? (
         <FinanceReport />
       ) : ['online', 'payment'].includes(view) ? (
         <PaymentPanel view={view} />

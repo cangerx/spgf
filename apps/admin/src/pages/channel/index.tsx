@@ -14,7 +14,7 @@ import {
   type ActionType,
   type ProColumns,
 } from '@ant-design/pro-components';
-import { App, Button, Form, Popconfirm, Space, Tag, Typography } from 'antd';
+import { App, Button, Form, Popconfirm, Space, Tabs, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import {
   createChannel,
@@ -31,9 +31,11 @@ const TYPE_LABEL: Record<string, { text: string; color: string }> = {
   custom: { text: '自定义', color: 'default' },
 };
 
+import ChannelMonitor from './monitor';
 import { useAccess } from '@umijs/max';
 export default function ChannelPage() {
   const {isSuper} = useAccess();
+  const [view, setView] = useState('channels');
   const actionRef = useRef<ActionType | undefined>(undefined);
   const { message } = App.useApp();
   const [form] = Form.useForm();
@@ -155,7 +157,15 @@ export default function ChannelPage() {
 
   return (
     <PageContainer title="渠道管理">
-      <ProTable<any>
+      <Tabs
+        activeKey={view}
+        onChange={setView}
+        items={[
+          { key: 'channels', label: '渠道列表' },
+          { key: 'monitor', label: '健康监控' },
+        ]}
+      />
+      {view === 'monitor' ? <ChannelMonitor /> : <ProTable<any>
         headerTitle={false}
         actionRef={actionRef}
         rowKey="id"
@@ -189,7 +199,7 @@ export default function ChannelPage() {
         ]}
         pagination={{ defaultPageSize: 10, showSizeChanger: true }}
         locale={{ emptyText: '暂无渠道' }}
-      />
+      />}
       <ModalForm
           title={editing ? '编辑渠道' : '新建渠道'}
           form={form}
