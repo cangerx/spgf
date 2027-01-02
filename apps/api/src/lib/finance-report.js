@@ -43,7 +43,7 @@ export async function financeReport(db, query) {
         group === 'day'
           ? Prisma.sql`to_char("createdAt" + interval '8 hours','YYYY-MM-DD')`
           : Prisma.sql`"userId"::text`
-      }, null::text,null::numeric,null::numeric,false,amount,null::text,null::text FROM wallet_entries WHERE kind IN ('manual','reverse') AND "createdAt">=${from} AND "createdAt"<${until}`
+      }, null::text,null::numeric,null::numeric,false,amount,null::text,null::text FROM wallet_entries WHERE kind IN ('manual','reverse','epay','epay_bonus') AND "createdAt">=${from} AND "createdAt"<${until}`
     : Prisma.empty;
   const result = await db.$queryRaw`
  WITH tasks AS (

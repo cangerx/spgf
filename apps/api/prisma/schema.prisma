@@ -30,6 +30,7 @@ model User {
   memberTier MemberTier? @relation(fields: [memberTierId], references: [id])
 
   walletEntries WalletEntry[]
+  paymentOrders PaymentOrder[]
   @@map("users")
 }
 
@@ -243,6 +244,39 @@ model GenerationTask {
   @@index([userId, createdAt])
   @@index([status, updatedAt])
   @@map("generation_tasks")
+}
+
+model PaymentConfig {
+  id Int @id @default(1)
+  provider String @default("epay")
+  gatewayUrl String @default("https://xrpay.xymzf.cn")
+  pid String?
+  keyEnc String?
+  notifyUrl String?
+  returnUrl String?
+  enabled Boolean @default(false)
+  updatedAt DateTime @updatedAt
+  @@map("payment_configs")
+}
+
+model PaymentOrder {
+  id String @id
+  userId BigInt
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  planId BigInt?
+  planName String
+  amount Decimal @db.Decimal(10,2)
+  bonus Decimal @default(0) @db.Decimal(10,2)
+  type String
+  status String @default("pending")
+  tradeNo String? @unique
+  notifyAt DateTime?
+  entryId String? @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@map("payment_orders")
 }
 
 // 线下充值订单以入账流水为准，冲正另记一笔，不覆盖原始凭证。

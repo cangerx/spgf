@@ -1,6 +1,7 @@
 import express from 'express';
 import registerFinance from './routes/finance.js';
 import registerOperations from './routes/operations.js';
+import registerPayments from './routes/payments.js';
 import cors from 'cors';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
@@ -18,6 +19,7 @@ const prisma = new PrismaClient();
 const app = express();
 app.use(cors());
 app.use(express.json());
+app.use(express.urlencoded({ extended: false, limit: '64kb' }));
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 const PORT = Number(process.env.PORT || 8000);
@@ -192,6 +194,7 @@ registerAuthRoutes(app, { prisma, JWT_SECRET });
 registerGatewayRoutes(app, { prisma, userAuth });
 registerFinance(app, { prisma, auth, requireRole });
 registerOperations(app, { prisma, auth, requireRole });
+registerPayments(app, { prisma, auth, requireRole, userAuth, writeAudit });
 
 // 过期上传清理（参考图默认 7 天；每 30 分钟扫一次）
 const sweepExpiredUploads = async () => {

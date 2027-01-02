@@ -53,11 +53,11 @@ try {
     }),
   ]);
   let token;
-  async function call(path, body, status = 200) {
+  async function call(path, body, status = 200, method) {
     const response = await fetch(
       `http://127.0.0.1:${env.PORT}/api/admin/${path}`,
       {
-        method: body ? 'POST' : 'GET',
+        method: method ?? (body ? 'POST' : 'GET'),
         headers: {
           'Content-Type': 'application/json',
           ...(token && { Authorization: `Bearer ${token}` }),
@@ -207,6 +207,10 @@ try {
   await (
     await import('./billing.integration.mjs')
   ).testBilling({ db, call, env, password, passwordHash });
+  await (
+    await import('./payment.integration.mjs')
+  ).testPayment({ db, call, env, password, login });
+  await login('finance');
   await call('audit-logs', undefined, 403);
   for (const role of ['support', 'operator']) {
     await login(role);
