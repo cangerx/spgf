@@ -177,6 +177,9 @@ try {
   assert.equal((await call('finance/accounts')).rows[0].balance, '0');
   assert.equal((await call('finance/orders')).total, 1);
   assert.equal((await call('finance/ledger')).total, 2);
+  await (
+    await import('./billing.integration.mjs')
+  ).testBilling({ db, call, env, password, passwordHash });
   await call('audit-logs', undefined, 403);
   for (const role of ['support', 'operator']) {
     await login(role);

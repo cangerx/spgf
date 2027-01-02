@@ -210,7 +210,17 @@ model AuditLog {
 
 // 主站生成任务（网关转发记录；计费明细在任务 #6 扩展）
 model GenerationTask {
-  id              String   @id // 上游任务 ID，同时是对外任务 ID
+  id              String   @id
+  upstreamId String?
+  requestKey String?
+  billingState String? // held | settled | released | review; null = legacy
+  reserved Decimal? @db.Decimal(18,4)
+  charged Decimal? @db.Decimal(18,4)
+  quote Json?
+  entries WalletEntry[]
+  @@unique([userId, requestKey])
+  @@unique([channelId, upstreamId])
+  @@index([billingState, updatedAt])
   userId          BigInt?
   modelId         BigInt?
   modelKey        String
@@ -241,7 +251,10 @@ model WalletEntry {
   amount Decimal @db.Decimal(18, 4)
   balanceAfter Decimal @db.Decimal(18, 4)
   remark String
-  adminId BigInt
+  adminId BigInt?
+  taskId String?
+  task GenerationTask? @relation(fields: [taskId], references: [id], onDelete: Restrict)
+  @@unique([taskId, kind])
   createdAt DateTime @default(now())
   @@index([userId, createdAt])
   @@map("wallet_entries")

@@ -4,24 +4,116 @@ import {
   upstreamBase,
   upstreamHeaders,
   forwardJson,
-  pipeUpstream,
   streamUpstream,
 } from '../lib/gateway.js';
-
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 200 * 1024 * 1024 } });
-
-// 从响应 JSON 里提取任务 ID 与状态（兼容 id / task_id）
-const extractTaskId = (data) => data?.id ?? data?.task_id ?? data?.taskId ?? null;
-const extractStatus = (data) => data?.status ?? null;
-
+import { reserve, finish, check } from '../lib/billing.js';
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 200 * 1024 * 1024 },
+});
+const videoPath = (t) =>
+  `/v1/videos/${encodeURIComponent(t.upstreamId ?? t.id)}`;
+function publicVideo(data, id) {
+  return {
+    ...data,
+    id,
+    ...('task_id' in data && { task_id: id }),
+    ...('taskId' in data && { taskId: id }),
+  };
+}
+async function videoResult(db, task, data, create = false) {
+  const upstreamId = String(data.id ?? data.task_id ?? data.taskId ?? '');
+  const url =
+    data.result?.url ||
+    data.video_url ||
+    data.content?.video_url ||
+    data.content?.url ||
+    data.url;
+  const status = String(data.status ?? '').toLowerCase();
+  const failed =
+    !!data.error ||
+    ['failed', 'error', 'cancelled', 'canceled'].includes(status);
+  const done =
+    ['completed', 'success', 'succeeded'].includes(status) ||
+    (!status && !!url);
+  const state = failed
+    ? 'released'
+    : done
+    ? 'settled'
+    : create && !upstreamId
+    ? 'review'
+    : 'held';
+  return finish(db, task.id, state, {
+    ...(create && upstreamId && { upstreamId }),
+    status: failed ? 'failed' : done ? 'completed' : status || 'submitted',
+    ...(typeof url === 'string' && { upstreamUrl: url }),
+    error: failed
+      ? '上游报告生成失败'
+      : state === 'review'
+      ? '上游未返回任务号'
+      : null,
+  });
+}
+async function submit(channel, path, req) {
+  if (!req.files?.length)
+    return forwardJson(channel, path, { method: 'POST', body: req.body });
+  const form = new FormData();
+  for (const [k, v] of Object.entries(req.body))
+    if (v != null) form.append(k, String(v));
+  for (const f of req.files)
+    form.append(
+      f.fieldname,
+      new Blob([f.buffer], { type: f.mimetype }),
+      f.originalname || f.fieldname
+    );
+  return fetch(upstreamBase(channel) + path, {
+    method: 'POST',
+    headers: upstreamHeaders(channel),
+    body: form,
+  });
+}
+async function readChat(up, res) {
+  const decoder = new TextDecoder();
+  let pending = '',
+    complete = false,
+    failed = false;
+  res.set('Content-Type', 'text/event-stream');
+  function inspect(line) {
+    if (!line.startsWith('data:')) return;
+    const text = line.slice(5).trim();
+    if (text === '[DONE]') {
+      complete = true;
+      return;
+    }
+    try {
+      const data = JSON.parse(text);
+      if (data.error) failed = true;
+      if (data.choices?.some((c) => c.finish_reason)) complete = true;
+    } catch {
+      /* SSE comments */
+    }
+  }
+  for await (const part of up.body) {
+    if (!res.destroyed) res.write(part);
+    pending += decoder.decode(part, { stream: true });
+    const lines = pending.split('\n');
+    pending = lines.pop();
+    lines.forEach(inspect);
+  }
+  inspect(pending);
+  return failed ? 'released' : complete ? 'settled' : 'review';
+}
 export default function registerGatewayRoutes(app, { prisma, userAuth }) {
-  // ---------- OpenAI 兼容模型列表（模型广场数据源，主站渠道拉取也用它） ----------
-  // 说明：/v1/models 返回 OpenAI list 形状，附加平台元数据（capability/price/hot 等）。
-  app.get('/v1/models', async (_req, res) => {
+  app.get('/v1/models', async (_, res) => {
     const rows = await prisma.model.findMany({
       where: { status: 1 },
       orderBy: [{ isHot: 'desc' }, { hotSort: 'desc' }, { id: 'asc' }],
-      include: { channels: { where: { enabled: true, channel: { status: 1 } }, orderBy: { priority: 'asc' } } },
+      include: {
+        channels: {
+          where: { enabled: true, channel: { status: 1 } },
+          select: { id: true },
+        },
+      },
     });
     res.json({
       object: 'list',
@@ -29,10 +121,9 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
         id: m.modelKey,
         object: 'model',
         owned_by: 'spgf',
-        // ---- 平台扩展字段 ----
         name: m.displayName,
         type: m.type,
-        capability: m.type, // 主站按 capability 归类用途
+        capability: m.type,
         coverUrl: m.coverUrl,
         description: m.description,
         tags: m.tags,
@@ -46,193 +137,186 @@ export default function registerGatewayRoutes(app, { prisma, userAuth }) {
       })),
     });
   });
-
-  // ---------- 视频生成：创建任务（JSON 或 multipart 均可） ----------
-  app.post('/v1/videos', userAuth, upload.any(), async (req, res) => {
-    const modelKey = req.body?.model;
-    if (!modelKey) return res.status(400).json({ code: 'BAD_REQUEST', message: '缺少 model 字段' });
-    const picked = await pickChannelForModel(prisma, modelKey);
-    if (picked.error) return res.status(404).json({ code: picked.error, message: picked.message });
-    const { model, channel } = picked;
-    const base = upstreamBase(channel);
-    if (!base) return res.status(500).json({ code: 'CHANNEL_MISCONFIGURED', message: '渠道未配置 baseUrl' });
-
-    try {
-      let upstream;
-      if (req.files?.length) {
-        // multipart：重建 FormData 转发
-        const form = new FormData();
-        for (const [key, value] of Object.entries(req.body)) {
-          if (value !== undefined && value !== null) form.append(key, String(value));
-        }
-        for (const f of req.files) {
-          form.append(f.fieldname, new Blob([f.buffer], { type: f.mimetype }), f.originalname || f.fieldname);
-        }
-        upstream = await fetch(`${base}/v1/videos`, { method: 'POST', headers: upstreamHeaders(channel), body: form });
-      } else {
-        upstream = await forwardJson(channel, '/v1/videos', { method: 'POST', body: req.body });
-      }
-      const text = await upstream.text();
-      let data;
+  for (const [path, kind] of [
+    ['/v1/videos', 'video'],
+    ['/v1/images/generations', 'image'],
+    ['/v1/images/edits', 'image'],
+    ['/v1/chat/completions', 'chat'],
+  ]) {
+    app.post(path, userAuth, upload.any(), async (req, res) => {
+      let task;
       try {
-        data = JSON.parse(text);
-      } catch {
-        if (!upstream.ok) return res.status(upstream.status || 502).json({ code: 'UPSTREAM_ERROR', message: text.slice(0, 500) });
-        return res.status(502).json({ code: 'UPSTREAM_ERROR', message: '上游返回了无法解析的内容' });
-      }
-      if (!upstream.ok) {
-        return res.status(upstream.status).json(data?.error ? data : { code: 'UPSTREAM_ERROR', message: data?.message || JSON.stringify(data).slice(0, 500) });
-      }
-      const taskId = extractTaskId(data);
-      if (taskId) {
-        const immediate = data.result?.url || data.video_url || data.url;
-        await prisma.generationTask.create({
-          data: {
-            id: String(taskId),
-            userId: req.user.id,
-            modelId: model.id,
-            modelKey,
-            channelId: channel.id,
-            kind: 'video',
-            status: immediate ? 'completed' : String(extractStatus(data) || 'submitted'),
-            upstreamUrl: immediate || null,
-            meta: { seconds: req.body?.seconds ?? null, size: req.body?.size ?? null, withRefs: Boolean(req.files?.length) },
-          },
+        check(
+          typeof req.body?.model === 'string' && req.body.model,
+          '缺少模型'
+        );
+        const picked = await pickChannelForModel(prisma, req.body.model);
+        check(!picked.error, picked.message, 404);
+        const { model, channel } = picked;
+        task = await reserve(prisma, req, model, channel, kind);
+        res.set('X-Task-Id', task.id);
+        const up = await submit(channel, path, req);
+        if (!up.ok) {
+          const uncertain = up.status >= 500 || up.status === 408;
+          await finish(prisma, task.id, uncertain ? 'review' : 'released', {
+            status: uncertain ? 'unknown' : 'failed',
+            error: `HTTP ${up.status}`,
+          });
+          return res
+            .status(up.status)
+            .json({
+              message: uncertain ? '上游状态待核对' : '上游拒绝请求',
+              taskId: task.id,
+            });
+        }
+        if (
+          kind === 'chat' &&
+          up.headers.get('content-type')?.includes('text/event-stream')
+        ) {
+          const state = await readChat(up, res);
+          await finish(
+            prisma,
+            task.id,
+            state,
+            state === 'review'
+              ? { status: 'unknown', error: '未收到流结束标志' }
+              : {}
+          );
+          return res.end();
+        }
+        const data = await up.json();
+        if (kind === 'video') {
+          const saved = await videoResult(prisma, task, data, true);
+          if (saved.billingState === 'review')
+            return res
+              .status(502)
+              .json({ message: '上游结果待核对', taskId: task.id });
+          return res.status(up.status).json(publicVideo(data, task.id));
+        }
+        const count =
+          kind === 'image' && Array.isArray(data?.data)
+            ? data.data.filter((i) => i?.url || i?.b64_json).length
+            : 0;
+        const valid = kind === 'image' ? count > 0 : !!data?.choices?.length;
+        const state = data?.error ? 'released' : valid ? 'settled' : 'review';
+        await finish(prisma, task.id, state, {
+          ...(count && { meta: { ...task.meta, count } }),
+          ...(!valid && {
+            status: data?.error ? 'failed' : 'unknown',
+            error: '未收到有效结果',
+          }),
         });
+        return res.status(state === 'settled' ? up.status : 502).json(data);
+      } catch (e) {
+        if (task)
+          await finish(prisma, task.id, 'review', {
+            status: 'unknown',
+            error: '提交或响应异常，请核对上游',
+          }).catch(() => {});
+        if (res.headersSent) return res.end();
+        return res
+          .status(e.billing ? e.status : 502)
+          .json({
+            message: e.billing ? e.message : '上游结果待核对',
+            taskId: task?.id ?? e.taskId,
+          });
       }
-      res.status(upstream.status).json(data);
-    } catch (e) {
-      console.error('gateway /v1/videos failed', e.message);
-      res.status(502).json({ code: 'UPSTREAM_UNAVAILABLE', message: `上游渠道不可用：${e.message}` });
-    }
-  });
-
-  // ---------- 视频任务查询 / 下载 ----------
-  app.get('/v1/videos/:id', userAuth, async (req, res) => {
-    const task = await prisma.generationTask.findFirst({ where: { id: req.params.id, userId: req.user.id, kind: 'video' } });
-    if (!task) return res.status(404).json({ code: 'TASK_NOT_FOUND', message: '任务不存在' });
-    const channel = task.channelId ? await prisma.channel.findUnique({ where: { id: task.channelId } }) : null;
-    if (!channel) return res.status(410).json({ code: 'CHANNEL_GONE', message: '任务对应渠道已删除' });
+    });
+  }
+  async function refresh(task, channel) {
+    const up = await forwardJson(channel, videoPath(task), {
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!up.ok) return { status: up.status, data: { message: '查询上游失败' } };
+    const data = await up.json();
+    const saved = await videoResult(prisma, task, data);
+    if (saved.billingState === 'released')
+      return { status: 200, data: { id: task.id, status: 'failed' } };
+    return { status: 200, data: publicVideo(data, task.id) };
+  }
+  for (const content of [false, true])
+    app.get(
+      '/v1/videos/:id' + (content ? '/content' : ''),
+      userAuth,
+      async (req, res) => {
+        const task = await prisma.generationTask.findFirst({
+          where: { id: req.params.id, userId: req.user.id, kind: 'video' },
+        });
+        if (!task) return res.status(404).json({ message: '任务不存在' });
+        if (
+          task.billingState === 'released' ||
+          (task.billingState && !task.upstreamId)
+        ) {
+          if (content && task.billingState === 'settled' && task.upstreamUrl)
+            return res.redirect(task.upstreamUrl);
+          return res
+            .status(content ? 409 : 200)
+            .json({
+              id: task.id,
+              status: task.status,
+              ...(task.billingState === 'settled' && { url: task.upstreamUrl }),
+            });
+        }
+        const channel =
+          task.channelId &&
+          (await prisma.channel.findUnique({ where: { id: task.channelId } }));
+        if (!channel) return res.status(410).json({ message: '渠道已删除' });
+        try {
+          if (!content) {
+            const result = await refresh(task, channel);
+            return res.status(result.status).json(result.data);
+          }
+          if (task.billingState && task.billingState !== 'settled')
+            return res.status(409).json({ message: '等待任务完成' });
+          const up = await forwardJson(channel, videoPath(task) + '/content');
+          if ([404, 405].includes(up.status) && task.upstreamUrl)
+            return res.redirect(task.upstreamUrl);
+          await streamUpstream(up, res);
+        } catch {
+          if (!res.headersSent)
+            res.status(502).json({ message: '上游查询异常' });
+        }
+      }
+    );
+  // 客户端关闭后继续核对视频，查询失败不等于生成失败。
+  let busy = false;
+  setInterval(async () => {
+    if (busy) return;
+    busy = true;
     try {
-      const upstream = await forwardJson(channel, `/v1/videos/${encodeURIComponent(req.params.id)}`);
-      const text = await upstream.text();
-      let data = null;
-      try {
-        data = JSON.parse(text);
-      } catch { /* 非 JSON 忽略 */ }
-      if (upstream.ok && data) {
-        const status = extractStatus(data);
-        const url = data.result?.url || data.video_url || data.url || data.content?.video_url || data.content?.url || null;
-        if (status || url) {
-          await prisma.generationTask.update({
-            where: { id: task.id },
-            data: { ...(status ? { status: String(status) } : {}), ...(url ? { upstreamUrl: url } : {}) },
+      const stale = new Date(Date.now() - 86400000);
+      await prisma.generationTask.updateMany({
+        where: { billingState: 'held', createdAt: { lt: stale } },
+        data: { billingState: 'review', error: '超过 24 小时未确认' },
+      });
+      const tasks = await prisma.generationTask.findMany({
+        where: {
+          billingState: 'held',
+          kind: 'video',
+          upstreamId: { not: null },
+          updatedAt: { lt: new Date(Date.now() - 60000) },
+        },
+        orderBy: { updatedAt: 'asc' },
+        take: 20,
+      });
+      for (const t of tasks) {
+        try {
+          const channel = await prisma.channel.findUniqueOrThrow({
+            where: { id: t.channelId },
+          });
+          const r = await refresh(t, channel);
+          if (r.status !== 200) throw Error();
+        } catch {
+          await prisma.generationTask.updateMany({
+            where: { id: t.id, billingState: 'held' },
+            data: { error: '状态查询失败，将重试' },
           });
         }
-        return res.status(upstream.status).json(data);
       }
-      res.status(upstream.status);
-      res.set('Content-Type', upstream.headers.get('content-type') || 'application/json');
-      res.send(text);
-    } catch (e) {
-      res.status(502).json({ code: 'UPSTREAM_UNAVAILABLE', message: e.message });
+    } catch {
+      console.error('billing reconciliation failed');
+    } finally {
+      busy = false;
     }
-  });
-
-  app.get('/v1/videos/:id/content', userAuth, async (req, res) => {
-    const task = await prisma.generationTask.findFirst({ where: { id: req.params.id, userId: req.user.id, kind: 'video' } });
-    if (!task) return res.status(404).json({ code: 'TASK_NOT_FOUND', message: '任务不存在' });
-    const channel = task.channelId ? await prisma.channel.findUnique({ where: { id: task.channelId } }) : null;
-    if (!channel) return res.status(410).json({ code: 'CHANNEL_GONE', message: '任务对应渠道已删除' });
-    try {
-      const upstream = await forwardJson(channel, `/v1/videos/${encodeURIComponent(req.params.id)}/content`);
-      if (upstream.status === 404 || upstream.status === 405) {
-        // 部分上游不支持 content 端点，直接重定向到成品 URL
-        if (task.upstreamUrl) return res.redirect(task.upstreamUrl);
-      }
-      await streamUpstream(upstream, res);
-    } catch (e) {
-      res.status(502).json({ code: 'UPSTREAM_UNAVAILABLE', message: e.message });
-    }
-  });
-
-  // ---------- 图片生成 / 编辑 ----------
-  const imageProxy = async (req, res, path, useMultipart) => {
-    const modelKey = req.body?.model;
-    if (!modelKey) return res.status(400).json({ code: 'BAD_REQUEST', message: '缺少 model 字段' });
-    const picked = await pickChannelForModel(prisma, modelKey);
-    if (picked.error) return res.status(404).json({ code: picked.error, message: picked.message });
-    const { model, channel } = picked;
-    try {
-      let upstream;
-      if (useMultipart && req.files?.length) {
-        const form = new FormData();
-        for (const [key, value] of Object.entries(req.body)) {
-          if (value !== undefined && value !== null) form.append(key, String(value));
-        }
-        for (const f of req.files) {
-          form.append(f.fieldname, new Blob([f.buffer], { type: f.mimetype }), f.originalname || f.fieldname);
-        }
-        upstream = await fetch(`${upstreamBase(channel)}${path}`, { method: 'POST', headers: upstreamHeaders(channel), body: form });
-      } else {
-        upstream = await forwardJson(channel, path, { method: 'POST', body: req.body });
-      }
-      const text = await upstream.text();
-      let data;
-      try {
-        data = JSON.parse(text);
-      } catch {
-        return res.status(502).json({ code: 'UPSTREAM_ERROR', message: text.slice(0, 500) });
-      }
-      if (upstream.ok) {
-        const urls = (data?.data || []).map((item) => item?.url || item?.b64_json).filter(Boolean);
-        await prisma.generationTask.create({
-          data: {
-            id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-            userId: req.user.id,
-            modelId: model.id,
-            modelKey,
-            channelId: channel.id,
-            kind: 'image',
-            status: 'completed',
-            upstreamUrl: urls[0] || null,
-            meta: { count: urls.length },
-          },
-        });
-      }
-      res.status(upstream.status).json(data);
-    } catch (e) {
-      res.status(502).json({ code: 'UPSTREAM_UNAVAILABLE', message: e.message });
-    }
-  };
-
-  app.post('/v1/images/generations', userAuth, upload.any(), (req, res) => imageProxy(req, res, '/v1/images/generations', false));
-  app.post('/v1/images/edits', userAuth, upload.any(), (req, res) => imageProxy(req, res, '/v1/images/edits', true));
-
-  // ---------- 文本对话（流式透传） ----------
-  app.post('/v1/chat/completions', userAuth, async (req, res) => {
-    const modelKey = req.body?.model;
-    if (!modelKey) return res.status(400).json({ code: 'BAD_REQUEST', message: '缺少 model 字段' });
-    const picked = await pickChannelForModel(prisma, modelKey);
-    if (picked.error) return res.status(404).json({ code: picked.error, message: picked.message });
-    const { model, channel } = picked;
-    try {
-      const upstream = await forwardJson(channel, '/v1/chat/completions', { method: 'POST', body: req.body });
-      if (!upstream.ok) return pipeUpstream(upstream, res);
-      await streamUpstream(upstream, res);
-      await prisma.generationTask.create({
-        data: {
-          id: `chat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-          userId: req.user.id,
-          modelId: model.id,
-          modelKey,
-          channelId: channel.id,
-          kind: 'chat',
-          status: 'completed',
-        },
-      });
-    } catch (e) {
-      res.status(502).json({ code: 'UPSTREAM_UNAVAILABLE', message: e.message });
-    }
-  });
+  }, 60000).unref();
 }

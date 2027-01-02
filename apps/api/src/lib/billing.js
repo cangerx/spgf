@@ -1,0 +1,212 @@
+import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+const D = Prisma.Decimal;
+export function check(ok, message, status = 400) {
+  if (!ok) throw Object.assign(new Error(message), { billing: true, status });
+}
+const sum = async (tx, userId) =>
+  new D(
+    (
+      await tx.walletEntry.aggregate({
+        where: { userId },
+        _sum: { amount: true },
+      })
+    )._sum.amount ?? 0
+  );
+const total = (q, units) =>
+  new D(q.price)
+    .times(units)
+    .times(q.discount)
+    .toDecimalPlaces(4, D.ROUND_HALF_UP);
+function quantity(input) {
+  check(
+    ['number', 'string'].includes(typeof input) &&
+      /^[1-9]\d{0,4}$/.test(String(input)),
+    '数量或时长必须为正整数'
+  );
+  return Number(input);
+}
+export async function reserve(db, req, model, channel, kind) {
+  const userId = req.user.id,
+    body = req.body,
+    requestKey = req.get('Idempotency-Key');
+  check(
+    requestKey === undefined || /^[a-zA-Z0-9._:-]{1,100}$/.test(requestKey),
+    '请求标识无效'
+  );
+  check(
+    model.type === kind ||
+      (kind === 'chat' && ['llm', 'text'].includes(model.type)),
+    '模型与请求类型不匹配'
+  );
+  check(
+    model.price.gte(0) &&
+      (model.priceType === 'per_run' ||
+        (kind === 'video' && model.priceType === 'per_second') ||
+        (kind === 'image' && model.priceType === 'per_image')),
+    '模型计价配置无效'
+  );
+  const meta = { withRefs: !!req.files?.length };
+  if (kind === 'video') {
+    check(body.n === undefined || quantity(body.n) === 1, '视频仅支持单次提交');
+    check(
+      body.duration === undefined ||
+        body.seconds === undefined ||
+        quantity(body.duration) === quantity(body.seconds),
+      '时长参数不一致'
+    );
+    if (
+      model.priceType === 'per_second' ||
+      body.seconds !== undefined ||
+      body.duration !== undefined
+    ) {
+      meta.seconds = quantity(body.seconds ?? body.duration);
+      const allowed = model.params?.durations;
+      check(
+        !Array.isArray(allowed) ||
+          !allowed.length ||
+          allowed.some((x) => Number(x) === meta.seconds),
+        '不支持该时长'
+      );
+      if (body.seconds === undefined) body.seconds = meta.seconds;
+      delete body.duration;
+    }
+    meta.size = body.size ?? null;
+  }
+  if (kind === 'image') {
+    meta.count = quantity(body.n === undefined ? 1 : body.n);
+    body.n = meta.count;
+    check(meta.count <= 100, '图片数量超限');
+  }
+  const units = model.priceType === 'per_run' ? 1 : meta.seconds ?? meta.count;
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM users WHERE id=${userId} FOR UPDATE`;
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      include: { memberTier: true },
+    });
+    check(user?.status === 1, '账户不可用', 403);
+    const tier = user.memberTier?.enabled ? user.memberTier : null,
+      group = tier?.newApiGroup ?? 'default';
+    check(
+      model.visibleGroups.includes('all') ||
+        model.visibleGroups.includes(group),
+      '当前等级不可用',
+      403
+    );
+    if (requestKey) {
+      const old = await tx.generationTask.findUnique({
+        where: { userId_requestKey: { userId, requestKey } },
+      });
+      if (old)
+        throw Object.assign(new Error('请求已处理'), {
+          billing: true,
+          status: 409,
+          taskId: old.id,
+        });
+    }
+    const quote = {
+      price: model.price.toString(),
+      priceType: model.priceType,
+      units,
+      group,
+      discount: String(tier?.discount ?? 1),
+    };
+    check(
+      new D(quote.discount).gt(0) && new D(quote.discount).lte(1),
+      '会员折扣无效'
+    );
+    const reserved = total(quote, units),
+      balanceAfter = (await sum(tx, userId)).minus(reserved);
+    check(balanceAfter.gte(0), '可用余额不足', 402);
+    const task = await tx.generationTask.create({
+      data: {
+        id: `${kind}_${randomUUID()}`,
+        userId,
+        requestKey,
+        modelKey: model.modelKey,
+        modelId: model.id,
+        channelId: channel.id,
+        kind,
+        meta,
+        quote,
+        reserved,
+        billingState: 'held',
+      },
+    });
+    await tx.walletEntry.create({
+      data: {
+        userId,
+        taskId: task.id,
+        kind: 'hold',
+        amount: reserved.negated(),
+        balanceAfter,
+        remark: `${model.modelKey} 预占`,
+      },
+    });
+    return task;
+  });
+}
+// 预占已经抵减可用余额。结算仅退还差额，不再次扣款。
+export async function finish(db, id, state, patch = {}, reviewer) {
+  return db.$transaction(async (tx) => {
+    const where = { id };
+    await tx.$queryRaw`SELECT id FROM generation_tasks WHERE id=${id} FOR UPDATE`;
+    const task = await tx.generationTask.findUniqueOrThrow({ where });
+    if (!task.billingState)
+      return tx.generationTask.update({ where, data: patch });
+    if (reviewer)
+      check(task.billingState === 'review', '该任务不再待复核', 409);
+    if (!['held', 'review'].includes(task.billingState)) return task;
+    if (task.billingState === 'review' && state === 'held') return task;
+    if (state === 'held' || state === 'review')
+      return tx.generationTask.update({
+        where,
+        data: { ...patch, billingState: state },
+      });
+    const { userId, quote, reserved } = task;
+    await tx.$queryRaw`SELECT id FROM users WHERE id=${userId} FOR UPDATE`;
+    const ok = state === 'settled';
+    const units =
+      quote.priceType === 'per_image'
+        ? Math.min(quote.units, patch.meta?.count ?? quote.units)
+        : quote.units;
+    const charged = ok ? total(quote, units) : new D(0);
+    const amount = reserved.minus(charged);
+    check(amount.gte(0), '结算超出预占金额', 409);
+    const balanceAfter = (await sum(tx, userId)).plus(amount);
+    await tx.walletEntry.create({
+      data: {
+        userId,
+        taskId: id,
+        kind: ok ? 'settle' : 'release',
+        amount,
+        balanceAfter,
+        adminId: reviewer?.adminId,
+        remark: ok
+          ? `${task.modelKey} 实扣 ${charged.toFixed(4)} 元`
+          : `${task.modelKey} 解除预占`,
+      },
+    });
+    if (reviewer)
+      await tx.auditLog.create({
+        data: {
+          adminId: reviewer.adminId,
+          ip: reviewer.ip,
+          action: `billing.${state}`,
+          targetType: 'generation',
+          targetId: id,
+          detail: { reason: reviewer.reason, charged: String(charged) },
+        },
+      });
+    return tx.generationTask.update({
+      where,
+      data: {
+        status: ok ? 'completed' : 'failed',
+        ...patch,
+        billingState: state,
+        charged,
+      },
+    });
+  });
+}

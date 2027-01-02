@@ -155,10 +155,41 @@ export default function finance(app, { prisma, auth, requireRole }) {
         })),
       });
     }
+    if (req.params.view === 'usage') {
+      const { taskId, billingState, modelKey } = req.query;
+      const where = {
+        billingState: billingState ? String(billingState) : { not: null },
+        ...(taskId && { id: String(taskId) }),
+        ...(userId && { userId: BigInt(userId) }),
+        ...(modelKey && { modelKey: String(modelKey) }),
+      };
+      const [total, rows] = await prisma.$transaction([
+        prisma.generationTask.count({ where }),
+        prisma.generationTask.findMany({
+          where,
+          ...page,
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            userId: true,
+            modelKey: true,
+            billingState: true,
+            quote: true,
+            reserved: true,
+            charged: true,
+            createdAt: true,
+            upstreamId: true,
+            error: true,
+          },
+        }),
+      ]);
+      return reply(res, { total, rows });
+    }
     check(['orders', 'ledger'].includes(req.params.view), '列表不存在', 404);
     const where = {
       ...(userId ? { userId: BigInt(userId) } : {}),
       ...(req.params.view === 'orders' ? { kind: 'manual' } : {}),
+      ...(req.query.taskId ? { taskId: String(req.query.taskId) } : {}),
       ...(receipt ? { receipt: String(receipt).trim().toUpperCase() } : {}),
     };
     const [total, rows] = await prisma.$transaction([
@@ -174,6 +205,26 @@ export default function finance(app, { prisma, auth, requireRole }) {
       }),
     ]);
     reply(res, { total, rows });
+  });
+  router.post('/review', async (req, res) => {
+    const { id, state, reason } = req.body ?? {};
+    check(
+      typeof id === 'string' &&
+        ['settled', 'released'].includes(state) &&
+        typeof reason === 'string' &&
+        reason.trim().length >= 2 &&
+        reason.length <= 200,
+      '请填写复核原因'
+    );
+    const { finish } = await import('../lib/billing.js');
+    const task = await finish(
+      prisma,
+      id,
+      state,
+      {},
+      { adminId: BigInt(req.admin.sub), ip: req.ip, reason: reason.trim() }
+    );
+    reply(res, { id: task.id, billingState: task.billingState });
   });
   router.post('/entries', async (req, res) => {
     const entry = await prisma.$transaction((tx) =>
